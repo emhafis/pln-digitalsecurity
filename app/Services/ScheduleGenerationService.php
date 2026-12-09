@@ -25,6 +25,8 @@ class ScheduleGenerationService
      */
     public function preview(SchedulePeriod $period, string $mode = self::MODE_FILL): array
     {
+        $this->assertRotationPeriod($period);
+
         $mode = $this->normalizeMode($mode);
 
         $period->loadMissing([
@@ -33,6 +35,7 @@ class ScheduleGenerationService
             'securityTeam:id,code,name',
             'members.security:id,user_id,full_name,registration_number',
             'members.schedulePattern.details.shift',
+            'members.schedulePattern.details.securityPost:id,unit_id,post_code,name',
         ]);
 
         $start = $period->start_date?->copy()->startOfDay();
@@ -85,7 +88,7 @@ class ScheduleGenerationService
         $endDate = $end->toDateString();
 
         $existingByKey = Schedule::query()
-            ->with(['shift:id,name,code,start_time,end_time,end_day_offset'])
+            ->with(['shift:id,name,code,start_time,end_time,end_day_offset', 'securityPost:id,post_code,name'])
             ->whereIn('security_id', $securityIds)
             ->whereDate('date', '>=', $startDate)
             ->whereDate('date', '<=', $endDate)
@@ -134,7 +137,7 @@ class ScheduleGenerationService
                 continue;
             }
 
-            if ($existing->source === Schedule::SOURCE_ADJUSTMENT) {
+            if (in_array($existing->source, [Schedule::SOURCE_ADJUSTMENT, Schedule::SOURCE_MANUAL], true)) {
                 $rows[] = $this->previewRow($candidate, $existing, 'keep_manual');
 
                 continue;
@@ -147,6 +150,7 @@ class ScheduleGenerationService
             }
 
             $isUnchanged = (int) $existing->shift_id === $candidate['shift_id']
+                && (int) ($existing->security_post_id ?? 0) === (int) ($candidate['security_post_id'] ?? 0)
                 && (int) $existing->schedule_pattern_id === $candidate['schedule_pattern_id']
                 && (int) $existing->pattern_day_order === $candidate['pattern_day_order']
                 && (int) $existing->schedule_period_member_id === $candidate['schedule_period_member_id'];
@@ -168,7 +172,7 @@ class ScheduleGenerationService
                 continue;
             }
 
-            if ($schedule->source === Schedule::SOURCE_ADJUSTMENT) {
+            if (in_array($schedule->source, [Schedule::SOURCE_ADJUSTMENT, Schedule::SOURCE_MANUAL], true)) {
                 $rows[] = $this->previewRowFromExisting($schedule, 'keep_manual');
 
                 continue;
@@ -198,6 +202,8 @@ class ScheduleGenerationService
      */
     public function generate(SchedulePeriod $period, string $mode, User $actor): array
     {
+        $this->assertRotationPeriod($period);
+
         $mode = $this->normalizeMode($mode);
 
         try {
@@ -237,6 +243,7 @@ class ScheduleGenerationService
                             'schedule_period_member_id' => $row['schedule_period_member_id'],
                             'security_id' => $row['security_id'],
                             'shift_id' => $row['shift_id'],
+                            'security_post_id' => $row['security_post_id'] ?? null,
                             'schedule_pattern_id' => $row['schedule_pattern_id'],
                             'pattern_day_order' => $row['pattern_day_order'],
                             'date' => $row['date'],
@@ -264,6 +271,7 @@ class ScheduleGenerationService
                             'schedule_period_member_id' => $row['schedule_period_member_id'],
                             'security_id' => $row['security_id'],
                             'shift_id' => $row['shift_id'],
+                            'security_post_id' => $row['security_post_id'] ?? null,
                             'schedule_pattern_id' => $row['schedule_pattern_id'],
                             'pattern_day_order' => $row['pattern_day_order'],
                             'date' => $row['date'],
@@ -449,6 +457,12 @@ class ScheduleGenerationService
                     continue;
                 }
 
+                $isDayOff = $shift?->isDayOff() ?? false;
+                $effectivePostId = $isDayOff ? null : ($detail?->security_post_id ?? $period->security_post_id);
+                $effectivePostName = $isDayOff
+                    ? null
+                    : ($detail?->securityPost?->name ?? ($detail?->security_post_id === null ? $period->securityPost?->name : null));
+
                 $candidates[] = [
                     'date' => $cursor->toDateString(),
                     'date_label' => $cursor->format('d M Y'),
@@ -470,6 +484,8 @@ class ScheduleGenerationService
                         (int) $shift->end_day_offset
                     ),
                     'shift_color' => $shift->color,
+                    'security_post_id' => $effectivePostId !== null ? (int) $effectivePostId : null,
+                    'post_name' => $effectivePostName,
                 ];
 
                 $cursor->addDay();
@@ -507,6 +523,8 @@ class ScheduleGenerationService
             'shift_name' => $candidate['shift_name'],
             'shift_time' => $candidate['shift_time'],
             'shift_color' => $candidate['shift_color'],
+            'security_post_id' => $candidate['security_post_id'] ?? null,
+            'post_name' => $candidate['post_name'] ?? null,
             'existing_id' => $existing?->id,
             'existing_source' => $existing?->source,
             'existing_shift_id' => $existing?->shift_id,
@@ -519,6 +537,8 @@ class ScheduleGenerationService
                 )
                 : null,
             'existing_pattern_day_order' => $existing?->pattern_day_order,
+            'existing_security_post_id' => $existing?->security_post_id,
+            'existing_post_name' => $existing?->securityPost?->name,
         ];
     }
 
@@ -545,6 +565,8 @@ class ScheduleGenerationService
             'shift_name' => null,
             'shift_time' => null,
             'shift_color' => null,
+            'security_post_id' => null,
+            'post_name' => null,
             'existing_id' => $schedule->id,
             'existing_source' => $schedule->source,
             'existing_shift_id' => $schedule->shift_id,
@@ -557,6 +579,8 @@ class ScheduleGenerationService
                 )
                 : null,
             'existing_pattern_day_order' => $schedule->pattern_day_order,
+            'existing_security_post_id' => $schedule->security_post_id,
+            'existing_post_name' => $schedule->securityPost?->name,
         ];
     }
 
@@ -629,7 +653,7 @@ class ScheduleGenerationService
             'name' => $period->name,
             'unit_name' => $period->unit?->unit_name ?? '-',
             'post_name' => $period->securityPost?->name ?? '-',
-            'team_name' => $period->securityTeam?->name ?? '-',
+            'team_name' => $period->securityTeam?->name ?? $period->security_team_name ?? '-',
             'start_date' => $period->start_date?->toDateString(),
             'end_date' => $period->end_date?->toDateString(),
             'start_date_label' => $period->start_date?->format('d M Y'),
@@ -647,6 +671,15 @@ class ScheduleGenerationService
     private function normalizeMode(string $mode): string
     {
         return $mode === self::MODE_REGENERATE ? self::MODE_REGENERATE : self::MODE_FILL;
+    }
+
+    private function assertRotationPeriod(SchedulePeriod $period): void
+    {
+        if (($period->method ?? SchedulePeriod::METHOD_ROTATION) === SchedulePeriod::METHOD_MANUAL) {
+            throw ValidationException::withMessages([
+                'generation' => 'Periode jadwal manual tidak dapat menggunakan generator rotasi.',
+            ]);
+        }
     }
 
     private function timeRange(?string $start, ?string $end, int $endDayOffset): ?string

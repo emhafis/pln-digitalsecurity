@@ -2,7 +2,10 @@
 
 namespace Tests\Feature\Admin;
 
+use App\Models\Schedule;
+use App\Models\SchedulePattern;
 use App\Models\SchedulePeriod;
+use App\Models\Shift;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Feature\Scheduling\SchedulingTestCase;
 
@@ -38,7 +41,7 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
             ],
         ]);
 
-        $response->assertRedirect(route('admin.schedule-period.index'));
+        $response->assertRedirectContains('/admin/schedule-period/preview/');
         $response->assertSessionHasNoErrors();
 
         $this->assertSame(1, SchedulePeriod::query()->count());
@@ -81,7 +84,7 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
             ],
         ]);
 
-        $response->assertRedirect(route('admin.schedule-period.index'));
+        $response->assertRedirectContains('/admin/schedule-period/preview/');
         $response->assertSessionHasNoErrors();
 
         $periods = SchedulePeriod::query()->orderBy('id')->get();
@@ -240,7 +243,7 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
         $this->assertSame(0, SchedulePeriod::query()->count());
     }
 
-    public function test_bulk_store_flashes_bulk_created_summary(): void
+    public function test_bulk_store_redirects_to_preview_and_creates_draft_periods(): void
     {
         $unit = $this->createUnit();
         $post = $this->createPost($unit);
@@ -261,36 +264,25 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
             ],
         ]);
 
-        $response->assertRedirect(route('admin.schedule-period.index'));
+        $response->assertRedirectContains('/admin/schedule-period/preview/');
         $response->assertSessionHasNoErrors();
-        $response->assertSessionHas('success', '2 periode jadwal berhasil dibuat.');
 
-        $summary = session('bulk_created');
+        $token = $this->previewToken($response);
+        $preview = session('schedule_preview.'.$token);
 
-        $this->assertIsArray($summary);
-        $this->assertCount(2, $summary);
+        $this->assertIsArray($preview);
+        $this->assertCount(2, $preview['periods']);
+        $this->assertSame('bulk', $preview['mode']);
+        $this->assertSame(2, SchedulePeriod::query()->count());
+        $this->assertSame(0, SchedulePeriod::query()->where('status', SchedulePeriod::STATUS_ACTIVE)->count());
+        $this->assertSame(0, Schedule::query()->count());
 
-        $periods = SchedulePeriod::query()->orderBy('id')->get();
-        $this->assertCount(2, $periods);
-
-        foreach ($periods as $period) {
-            $item = collect($summary)->firstWhere('id', $period->id);
-
-            $this->assertNotNull($item);
-            $this->assertSame($period->name, $item['name']);
-            $this->assertSame($period->securityTeam->name, $item['team_name']);
-            $this->assertSame('2026-11-01', $item['start_date']);
-            $this->assertSame('2026-11-30', $item['end_date']);
-            $this->assertSame(SchedulePeriod::STATUS_ACTIVE, $item['status']);
-            $this->assertSame('Aktif', $item['status_label']);
-            $this->assertSame(
-                route('admin.schedule-period.show', $period->id),
-                $item['show_url']
-            );
+        foreach ($preview['periods'] as $period) {
+            $this->assertSame(SchedulePeriod::STATUS_ACTIVE, $period['intended_status']);
         }
     }
 
-    public function test_bulk_created_summary_is_shared_with_index_page(): void
+    public function test_preview_page_renders_owner_preview(): void
     {
         $unit = $this->createUnit();
         $post = $this->createPost($unit);
@@ -298,7 +290,7 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
         $bravo = $this->createTeam($post, 'B');
         $admin = $this->createAdmin($unit);
 
-        $this->actingAs($admin)->post('/admin/schedule-period/bulk', [
+        $response = $this->actingAs($admin)->post('/admin/schedule-period/bulk', [
             'unit_id' => $unit->id,
             'security_post_id' => $post->id,
             'name' => 'Periode Bulk Desember',
@@ -309,32 +301,134 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
                 ['security_team_id' => $alpha->id, 'members' => []],
                 ['security_team_id' => $bravo->id, 'members' => []],
             ],
-        ])->assertRedirect(route('admin.schedule-period.index'));
+        ]);
 
-        $periods = SchedulePeriod::query()->orderBy('id')->get();
-        $this->assertCount(2, $periods);
+        $response->assertRedirectContains('/admin/schedule-period/preview/');
 
-        $response = $this->actingAs($admin)->get('/admin/schedule-period');
+        $token = $this->previewToken($response);
 
-        $response->assertOk();
-        $response->assertInertia(fn (Assert $page) => $page
-            ->component('Admin/SchedulePeriod/Index')
-            ->where('flash.success', '2 periode jadwal berhasil dibuat.')
-            ->has('flash.bulk_created', 2)
-            ->where('flash.bulk_created.0.id', $periods[0]->id)
-            ->where('flash.bulk_created.0.name', 'Periode Bulk Desember')
-            ->where('flash.bulk_created.0.team_name', 'Regu A')
-            ->where('flash.bulk_created.0.start_date', '2026-12-01')
-            ->where('flash.bulk_created.0.end_date', '2026-12-31')
-            ->where('flash.bulk_created.0.status', SchedulePeriod::STATUS_DRAFT)
-            ->where('flash.bulk_created.0.status_label', 'Draft')
-            ->where(
-                'flash.bulk_created.0.show_url',
-                route('admin.schedule-period.show', $periods[0]->id)
-            )
-            ->where('flash.bulk_created.1.id', $periods[1]->id)
-            ->where('flash.bulk_created.1.team_name', 'Regu B')
-        );
+        $this->actingAs($admin)
+            ->get('/admin/schedule-period/preview/'.$token)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/SchedulePeriod/Preview')
+                ->where('token', $token)
+                ->where('preview.mode', 'bulk')
+                ->has('preview.periods', 2)
+            );
+    }
+
+    public function test_preview_edit_and_confirm_create_schedules(): void
+    {
+        $unit = $this->createUnit();
+        $post = $this->createPost($unit);
+        $team = $this->createTeam($post);
+        $admin = $this->createAdmin($unit);
+        $security = $this->createSecurity($unit, 'Satpam A');
+
+        $pagi = $this->createShift($unit, 'Pagi', 'PAGI', [
+            'start_time' => '08:00:00',
+            'end_time' => '16:00:00',
+        ]);
+        $siang = $this->createShift($unit, 'Siang', 'SIANG', [
+            'start_time' => '16:00:00',
+            'end_time' => '00:00:00',
+        ]);
+        $libur = $this->createShift($unit, 'Lepas Dinas', 'L', [
+            'type' => Shift::TYPE_DAY_OFF,
+        ]);
+
+        $pattern = SchedulePattern::factory()->create([
+            'unit_id' => $unit->id,
+            'name' => 'Pola 2 Hari',
+            'cycle_length' => 2,
+            'is_active' => true,
+        ]);
+        $pattern->addDetail($pagi, 1);
+        $pattern->addDetail($libur, 2);
+
+        $response = $this->actingAs($admin)->post('/admin/schedule-period', [
+            'unit_id' => $unit->id,
+            'security_post_id' => $post->id,
+            'security_team_id' => $team->id,
+            'name' => 'Preview Workflow',
+            'start_date' => '2026-11-01',
+            'end_date' => '2026-11-04',
+            'status' => SchedulePeriod::STATUS_DRAFT,
+            'members' => [
+                ['security_id' => $security->id, 'schedule_pattern_id' => $pattern->id, 'start_offset' => 0],
+            ],
+        ]);
+
+        $response->assertRedirectContains('/admin/schedule-period/preview/');
+        $response->assertSessionHasNoErrors();
+
+        $token = $this->previewToken($response);
+        $preview = session('schedule_preview.'.$token);
+
+        $this->assertCount(4, $preview['rows']);
+        $this->assertSame(0, Schedule::query()->count());
+
+        $first = $preview['rows'][0];
+
+        $this->actingAs($admin)
+            ->patchJson("/admin/schedule-period/preview/{$token}/row", [
+                'key' => $first['key'],
+                'shift_id' => $siang->id,
+                'security_post_id' => $post->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('row.shift_id', $siang->id)
+            ->assertJsonPath('row.edited', true);
+
+        $this->assertSame(0, Schedule::query()->count());
+
+        $period = SchedulePeriod::query()->firstOrFail();
+
+        $this->actingAs($admin)
+            ->post("/admin/schedule-period/preview/{$token}/confirm")
+            ->assertRedirect(route('admin.schedule-period.show', $period->id));
+
+        $schedules = Schedule::query()->orderBy('date')->get();
+
+        $this->assertCount(4, $schedules);
+        $this->assertSame($siang->id, $schedules[0]->shift_id);
+        $this->assertSame($post->id, $schedules[0]->security_post_id);
+        $this->assertSame($libur->id, $schedules[1]->shift_id);
+        $this->assertNull($schedules[1]->security_post_id);
+        $this->assertSame($pagi->id, $schedules[2]->shift_id);
+        $this->assertSame(Schedule::SOURCE_SYSTEM_GENERATED, $schedules[0]->source);
+        $this->assertFalse(session()->has('schedule_preview.'.$token));
+    }
+
+    public function test_preview_discard_removes_untouched_draft_periods(): void
+    {
+        $unit = $this->createUnit();
+        $post = $this->createPost($unit);
+        $team = $this->createTeam($post);
+        $admin = $this->createAdmin($unit);
+
+        $response = $this->actingAs($admin)->post('/admin/schedule-period', [
+            'unit_id' => $unit->id,
+            'security_post_id' => $post->id,
+            'security_team_id' => $team->id,
+            'name' => 'Preview Discard',
+            'start_date' => '2026-11-01',
+            'end_date' => '2026-11-30',
+            'status' => SchedulePeriod::STATUS_DRAFT,
+            'members' => [],
+        ]);
+
+        $response->assertRedirectContains('/admin/schedule-period/preview/');
+
+        $token = $this->previewToken($response);
+
+        $this->actingAs($admin)
+            ->delete("/admin/schedule-period/preview/{$token}")
+            ->assertRedirect(route('admin.schedule-period.index'));
+
+        $this->assertSame(0, SchedulePeriod::query()->count());
+        $this->assertFalse(session()->has('schedule_preview.'.$token));
     }
 
     public function test_single_create_still_works(): void
@@ -358,5 +452,12 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
         $response->assertRedirect();
         $response->assertSessionHasNoErrors();
         $this->assertSame(1, SchedulePeriod::query()->count());
+    }
+
+    private function previewToken($response): string
+    {
+        $path = parse_url((string) $response->headers->get('Location'), PHP_URL_PATH) ?? '';
+
+        return basename($path);
     }
 }

@@ -139,7 +139,7 @@ function destroy() {
                             <tr>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Hari</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Shift</th>
-                                <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Kode</th>
+                                <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Pos Jaga</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Jam</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Status Shift</th>
                             </tr>
@@ -151,8 +151,8 @@ function destroy() {
                                 class="border-t border-gray-100 odd:bg-white even:bg-gray-50/60"
                             >
                                 <td class="px-4 py-2.5 text-gray-600">Hari {{ detail.day_order }}</td>
-                                <td class="px-4 py-2.5 text-gray-700">{{ detail.shift_name ?? '-' }}</td>
-                                <td class="px-4 py-2.5 text-gray-600">{{ detail.shift_code ?? '-' }}</td>
+                                <td class="px-4 py-2.5 text-gray-700">{{ detail.shift_name ?? '-' }} <span v-if="detail.shift_code" class="text-xs text-gray-400">({{ detail.shift_code }})</span></td>
+                                <td class="px-4 py-2.5 text-gray-600">{{ detail.post_name ?? '-' }}</td>
                                 <td class="px-4 py-2.5 text-gray-600">{{ detail.shift_time ?? '-' }}</td>
                                 <td class="px-4 py-2.5">
                                     <Badge :variant="detail.shift_is_active ? 'emerald' : 'gray'">

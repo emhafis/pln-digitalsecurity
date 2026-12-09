@@ -52,7 +52,6 @@ class HandleInertiaRequests extends Middleware
                 'success' => $request->session()->get('success'),
                 'warning' => $request->session()->get('warning'),
                 'error' => $request->session()->get('error'),
-                'bulk_created' => $request->session()->get('bulk_created'),
                 'candidates' => $request->session()->get('candidates'),
                 'phone_number' => $request->session()->get('phone_number'),
                 'single_candidate' => $request->session()->get('single_candidate'),

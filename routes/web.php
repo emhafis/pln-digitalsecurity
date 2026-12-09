@@ -23,6 +23,7 @@ use App\Http\Controllers\Admin\ScheduleCalendarController;
 
 
 use App\Http\Controllers\Admin\SchedulePatternController;
+use App\Http\Controllers\Admin\ManualSchedulePeriodController;
 use App\Http\Controllers\Admin\SchedulePeriodController;
 use App\Http\Controllers\Admin\SecurityController;
 use App\Http\Controllers\Admin\SecurityPostController;
@@ -169,10 +170,17 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/schedule-period/create', [SchedulePeriodController::class, 'create'])->name('schedule-period.create');
         Route::get('/schedule-period/bulk-create', [SchedulePeriodController::class, 'bulkCreate'])->name('schedule-period.bulk-create');
         Route::post('/schedule-period/bulk', [SchedulePeriodController::class, 'bulkStore'])->name('schedule-period.bulk-store');
+        Route::get('/schedule-period/manual-create', [ManualSchedulePeriodController::class, 'create'])->name('schedule-period.manual-create');
+        Route::post('/schedule-period/manual', [ManualSchedulePeriodController::class, 'store'])->name('schedule-period.manual-store');
+        Route::get('/schedule-period/preview/{token}', [SchedulePeriodController::class, 'previewPage'])->name('schedule-period.preview');
+        Route::patch('/schedule-period/preview/{token}/row', [SchedulePeriodController::class, 'previewUpdateRow'])->name('schedule-period.preview.row');
+        Route::post('/schedule-period/preview/{token}/confirm', [SchedulePeriodController::class, 'previewConfirm'])->name('schedule-period.preview.confirm');
+        Route::delete('/schedule-period/preview/{token}', [SchedulePeriodController::class, 'previewDiscard'])->name('schedule-period.preview.discard');
         Route::post('/schedule-period/{id}/activate', [SchedulePeriodController::class, 'activate'])->whereNumber('id')->name('schedule-period.activate');
         Route::get('/schedule-period/{id}/generate', [SchedulePeriodController::class, 'generatePreview'])->whereNumber('id')->name('schedule-period.generate.preview');
         Route::post('/schedule-period/{id}/generate', [SchedulePeriodController::class, 'generate'])->whereNumber('id')->name('schedule-period.generate');
         Route::get('/schedule-period/{id}/edit', [SchedulePeriodController::class, 'edit'])->whereNumber('id')->name('schedule-period.edit');
+        Route::put('/schedule-period/{id}/schedule/{scheduleId}', [SchedulePeriodController::class, 'updateSchedule'])->whereNumber(['id', 'scheduleId'])->name('schedule-period.schedule.update');
         Route::put('/schedule-period/{id}', [SchedulePeriodController::class, 'update'])->whereNumber('id')->name('schedule-period.update');
         Route::patch('/schedule-period/{id}/status', [SchedulePeriodController::class, 'updateStatus'])->whereNumber('id')->name('schedule-period.status');
         Route::get('/schedule-period/{id}/delete-summary', [SchedulePeriodController::class, 'deleteSummary'])->whereNumber('id')->name('schedule-period.delete-summary');
@@ -349,6 +357,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/patrol/{patrolSession}', [AppPatrolController::class, 'show'])->name('patrol.show');
         Route::get('/patrol/{patrolSession}/scan', [AppPatrolController::class, 'scanPage'])->name('patrol.scan.page');
         Route::post('/patrol/{patrolSession}/start', [AppPatrolController::class, 'start'])->name('patrol.start');
+        Route::post('/patrol/{patrolSession}/complete', [AppPatrolController::class, 'complete'])->name('patrol.complete');
         Route::post('/patrol/{patrolSession}/preview', [AppPatrolController::class, 'preview'])->name('patrol.preview');
         Route::post('/patrol/{patrolSession}/scan', [AppPatrolController::class, 'scan'])->name('patrol.scan');
         Route::get('/patrol/{patrolSession}/scans/{scan}/photo', [AppPatrolController::class, 'incidentPhoto'])->name('patrol.scan.photo');

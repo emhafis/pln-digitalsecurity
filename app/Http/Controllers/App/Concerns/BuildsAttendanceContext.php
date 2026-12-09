@@ -53,16 +53,17 @@ trait BuildsAttendanceContext
         }
 
         $activeRecord = $this->findActiveAttendanceRecord($security->id, $now);
+
+        if ($activeRecord !== null) {
+            return $this->contextFromRecord($context, $activeRecord, $now);
+        }
+
         $schedule = Schedule::query()
             ->where('security_id', $security->id)
             ->whereDate('date', $operationalDate)
             ->with($this->scheduleRelations())
             ->orderBy('id')
             ->first();
-
-        if ($activeRecord !== null) {
-            return $this->contextFromRecord($context, $activeRecord, $now);
-        }
 
         if ($schedule === null) {
             $context['state'] = 'no_schedule';
@@ -81,9 +82,10 @@ trait BuildsAttendanceContext
             'source' => $schedule->source,
         ];
 
-        $postName = $record?->security_post_name ?? $post?->name;
+        $effectivePost = $schedule->securityPost ?? $post;
+        $postName = $record?->security_post_name ?? $effectivePost?->name;
         $context['post'] = $postName ? [
-            'id' => $post?->id ?? $record?->security_post_id,
+            'id' => $record?->security_post_id ?? $effectivePost?->id ?? $post?->id,
             'name' => $postName,
             'unit_name' => $record?->unit_name ?? $period?->unit?->unit_name,
             'team_name' => $record?->security_team_name ?? $period?->securityTeam?->name,
@@ -306,6 +308,7 @@ trait BuildsAttendanceContext
     {
         return [
             'shift:id,name,code,type,start_time,end_time,end_day_offset',
+            'securityPost:id,name,unit_id,latitude,longitude',
             'schedulePeriod.securityPost:id,name,unit_id,latitude,longitude',
             'schedulePeriod.unit:id,unit_name',
             'schedulePeriod.securityTeam:id,name,code',
@@ -331,6 +334,7 @@ trait BuildsAttendanceContext
             ->whereDate('work_date', '<=', AttendanceClock::todayWib())
             ->with([
                 'schedule.shift:id,name,code,type,start_time,end_time,end_day_offset',
+                'schedule.securityPost:id,name,unit_id,latitude,longitude',
                 'schedule.schedulePeriod.securityPost:id,name,unit_id,latitude,longitude',
                 'schedule.schedulePeriod.unit:id,unit_name',
                 'schedule.schedulePeriod.securityTeam:id,name,code',

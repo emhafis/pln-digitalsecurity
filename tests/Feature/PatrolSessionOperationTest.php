@@ -522,20 +522,24 @@ class PatrolSessionOperationTest extends TestCase
         $this->assertDatabaseCount('patrol_scans', 1);
     }
 
-    public function test_two_members_can_scan_different_points_in_same_session(): void
+    public function test_two_members_can_scan_different_points_in_same_session_without_auto_completing(): void
     {
         $ctx = $this->makeSessionContext(['status' => PatrolSession::STATUS_ACTIVE, 'started_at' => now(), 'member_count' => 2, 'point_count' => 2]);
 
         $this->actingAs($ctx['users'][0])
             ->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][0]->patrol_point_qr_code, 'idempotency_key' => 'd1'])
-            ->assertOk();
+            ->assertOk()
+            ->assertJsonPath('session.status', PatrolSession::STATUS_ACTIVE);
 
         $this->actingAs($ctx['users'][1])
             ->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][1]->patrol_point_qr_code, 'idempotency_key' => 'd2'])
-            ->assertOk();
+            ->assertOk()
+            ->assertJsonPath('session.status', PatrolSession::STATUS_ACTIVE);
 
         $this->assertDatabaseCount('patrol_scans', 2);
-        $this->assertSame(PatrolSession::STATUS_COMPLETED, $ctx['session']->fresh()->status);
+        // all unique points fulfilled, but session must remain ACTIVE until explicitly completed
+        $this->assertSame(PatrolSession::STATUS_ACTIVE, $ctx['session']->fresh()->status);
+        $this->assertNull($ctx['session']->fresh()->ended_at);
     }
 
     public function test_valid_coordinates_and_accuracy_are_stored(): void
@@ -627,25 +631,56 @@ class PatrolSessionOperationTest extends TestCase
         $this->assertNull($ctx['session']->fresh()->ended_at);
     }
 
-    public function test_session_completes_when_all_unique_required_points_have_at_least_one_scan(): void
+    public function test_session_stays_active_after_all_unique_points_fulfilled_and_accepts_extra_scans(): void
     {
         $ctx = $this->makeSessionContext(['status' => PatrolSession::STATUS_ACTIVE, 'started_at' => Carbon::parse('2026-11-15 08:00:00'), 'point_count' => 2]);
 
         $this->actingAs($ctx['user'])
             ->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][0]->patrol_point_qr_code, 'idempotency_key' => 'c1'])
-            ->assertOk();
+            ->assertOk()
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('session.status', PatrolSession::STATUS_ACTIVE);
         // scan ulang titik 1 tidak melengkapi sesi
         $this->actingAs($ctx['user'])
             ->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][0]->patrol_point_qr_code, 'idempotency_key' => 'c1b'])
             ->assertOk();
         $this->assertSame(PatrolSession::STATUS_ACTIVE, $ctx['session']->fresh()->status);
 
-        Carbon::setTestNow($end = Carbon::parse('2026-11-15 09:30:00'));
+        Carbon::setTestNow(Carbon::parse('2026-11-15 09:30:00'));
         $this->actingAs($ctx['user'])
             ->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][1]->patrol_point_qr_code, 'idempotency_key' => 'c2'])
             ->assertOk()
-            ->assertJsonPath('completed', true)
-            ->assertJsonPath('session.status', PatrolSession::STATUS_COMPLETED);
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('session.status', PatrolSession::STATUS_ACTIVE);
+
+        $session = $ctx['session']->fresh();
+        $this->assertSame(PatrolSession::STATUS_ACTIVE, $session->status);
+        $this->assertNull($session->ended_at);
+
+        // extra scan after all points fulfilled is still accepted while ACTIVE
+        $this->actingAs($ctx['user'])
+            ->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][0]->patrol_point_qr_code, 'idempotency_key' => 'c3-extra'])
+            ->assertOk()
+            ->assertJsonPath('session.status', PatrolSession::STATUS_ACTIVE);
+        $this->assertSame(4, PatrolScan::query()->where('patrol_session_id', $session->id)->count());
+        $this->assertSame(2, PatrolScan::query()->where('patrol_session_id', $session->id)->distinct()->count('patrol_point_id'));
+        Carbon::setTestNow();
+    }
+
+    public function test_session_can_be_completed_explicitly_after_all_points_fulfilled(): void
+    {
+        $ctx = $this->makeSessionContext(['status' => PatrolSession::STATUS_ACTIVE, 'started_at' => Carbon::parse('2026-11-15 08:00:00'), 'point_count' => 2]);
+
+        $this->actingAs($ctx['user'])->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][0]->patrol_point_qr_code, 'idempotency_key' => 'x1'])->assertOk();
+        $this->actingAs($ctx['user'])->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][1]->patrol_point_qr_code, 'idempotency_key' => 'x2'])->assertOk();
+        $this->assertSame(PatrolSession::STATUS_ACTIVE, $ctx['session']->fresh()->status);
+
+        Carbon::setTestNow($end = Carbon::parse('2026-11-15 09:45:00'));
+        $this->actingAs($ctx['user'])
+            ->postJson("/app/patrol/{$ctx['session']->id}/complete")
+            ->assertOk()
+            ->assertJsonPath('session.status', PatrolSession::STATUS_COMPLETED)
+            ->assertJsonPath('closed', true);
 
         $session = $ctx['session']->fresh();
         $this->assertSame(PatrolSession::STATUS_COMPLETED, $session->status);
@@ -659,6 +694,7 @@ class PatrolSessionOperationTest extends TestCase
 
         $this->actingAs($ctx['user'])->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][0]->patrol_point_qr_code, 'idempotency_key' => 'x1'])->assertOk();
         $this->actingAs($ctx['user'])->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][1]->patrol_point_qr_code, 'idempotency_key' => 'x2'])->assertOk();
+        $this->actingAs($ctx['user'])->postJson("/app/patrol/{$ctx['session']->id}/complete")->assertOk();
         $this->assertSame(PatrolSession::STATUS_COMPLETED, $ctx['session']->fresh()->status);
 
         $this->actingAs($ctx['user'])
@@ -666,6 +702,21 @@ class PatrolSessionOperationTest extends TestCase
             ->assertUnprocessable();
 
         $this->assertDatabaseCount('patrol_scans', 2);
+    }
+
+    public function test_complete_rejected_when_points_not_fully_fulfilled(): void
+    {
+        $ctx = $this->makeSessionContext(['status' => PatrolSession::STATUS_ACTIVE, 'started_at' => now(), 'point_count' => 2]);
+
+        $this->actingAs($ctx['user'])->postJson("/app/patrol/{$ctx['session']->id}/scan", ['qr_code' => $ctx['points'][0]->patrol_point_qr_code, 'idempotency_key' => 'p1'])->assertOk();
+
+        $this->actingAs($ctx['user'])
+            ->postJson("/app/patrol/{$ctx['session']->id}/complete")
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('patrol');
+
+        $this->assertSame(PatrolSession::STATUS_ACTIVE, $ctx['session']->fresh()->status);
+        $this->assertNull($ctx['session']->fresh()->ended_at);
     }
 
     public function test_failed_scan_leaves_no_partial_data(): void

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref } from 'vue';
 import { ArrowsUpDownIcon, ArrowUpIcon, ArrowDownIcon, ChevronDownIcon } from '@heroicons/vue/24/outline';
 import SearchInput from '@/Components/Admin/SearchInput.vue';
 import SearchSelect from '@/Components/Admin/SearchSelect.vue';
@@ -7,14 +7,12 @@ import SearchSelect from '@/Components/Admin/SearchSelect.vue';
 const search = defineModel({ type: String, default: '' });
 const sort = defineModel('sort', { type: Object, default: () => ({ by: 'name', dir: 'asc' }) });
 const unit = defineModel('unit', { type: [String, Number], default: '' });
-const post = defineModel('post', { type: [String, Number], default: '' });
 const status = defineModel('status', { type: [String, Number], default: '' });
 
-const props = defineProps({
+defineProps({
     count: { type: Number, default: 0 },
     placeholder: { type: String, default: 'Cari...' },
     units: { type: Array, default: () => [] },
-    posts: { type: Array, default: () => [] },
 });
 
 const sortOpen = ref(false);
@@ -23,7 +21,6 @@ const attributes = [
     { value: 'code', label: 'Kode' },
     { value: 'name', label: 'Nama Regu' },
     { value: 'unit', label: 'Unit' },
-    { value: 'post', label: 'Pos Jaga' },
     { value: 'members', label: 'Anggota Aktif' },
     { value: 'status', label: 'Status' },
     { value: 'dibuat', label: 'Dibuat' },
@@ -33,10 +30,6 @@ const statusOptions = [
     { value: '1', label: 'Aktif' },
     { value: '0', label: 'Nonaktif' },
 ];
-
-const filteredPosts = computed(() => props.posts.filter(
-    (item) => !unit.value || String(item.unit_id) === String(unit.value),
-));
 
 function toggleSort(value) {
     if (sort.value.by === value) {
@@ -63,15 +56,6 @@ function toggleSort(value) {
             />
 
             <SearchSelect
-                v-model="post"
-                :options="filteredPosts"
-                placeholder="Semua Pos"
-                none-label="Semua Pos"
-                search-placeholder="Cari pos..."
-                class="sm:w-52"
-            />
-
-            <SearchSelect
                 v-model="status"
                 :options="statusOptions"
                 placeholder="Semua Status"
@@ -94,11 +78,7 @@ function toggleSort(value) {
                     <ChevronDownIcon class="h-3.5 w-3.5 transition-transform" :class="{ 'rotate-180': sortOpen }" />
                 </button>
 
-                <div
-                    v-if="sortOpen"
-                    class="fixed inset-0 z-10"
-                    @click="sortOpen = false"
-                />
+                <div v-if="sortOpen" class="fixed inset-0 z-10" @click="sortOpen = false" />
 
                 <div
                     v-if="sortOpen"
@@ -113,14 +93,8 @@ function toggleSort(value) {
                         @click="toggleSort(attr.value)"
                     >
                         <span>{{ attr.label }}</span>
-                        <ArrowUpIcon
-                            v-if="sort.by === attr.value && sort.dir === 'asc'"
-                            class="h-4 w-4 shrink-0"
-                        />
-                        <ArrowDownIcon
-                            v-else-if="sort.by === attr.value && sort.dir === 'desc'"
-                            class="h-4 w-4 shrink-0"
-                        />
+                        <ArrowUpIcon v-if="sort.by === attr.value && sort.dir === 'asc'" class="h-4 w-4 shrink-0" />
+                        <ArrowDownIcon v-else-if="sort.by === attr.value && sort.dir === 'desc'" class="h-4 w-4 shrink-0" />
                     </button>
                 </div>
             </div>

@@ -234,4 +234,84 @@ class AttendanceKehadiranTest extends AttendanceTestCase
                 ->where('records.0.latest_correction_status_label', AttendanceCorrection::STATUS_LABELS[AttendanceCorrection::STATUS_REJECTED])
             );
     }
+
+    public function test_stale_in_progress_record_with_expired_checkout_window_does_not_override_today_schedule(): void
+    {
+        $this->makeContext();
+        $night = $this->createShift($this->unit, 'Malam', 'M', [
+            'start_time' => '23:00:00',
+            'end_time' => '08:00:00',
+            'end_day_offset' => 1,
+        ]);
+        $this->shift = $night;
+        $stale = $this->generateForSchedule();
+        $stale->forceFill([
+            'status' => \App\Models\AttendanceRecord::STATUS_IN_PROGRESS,
+            'check_in_at' => \App\Support\AttendanceClock::wibToUtc('2026-11-02 22:55:00'),
+            'snapshot_locked_at' => \App\Support\AttendanceClock::nowUtc(),
+        ])->save();
+
+        $day = $this->createShift($this->unit, 'Siang', 'S', [
+            'start_time' => '16:00:00',
+            'end_time' => '23:00:00',
+            'end_day_offset' => 0,
+        ]);
+        $this->schedule = $this->makeSchedule($day, '2026-11-03');
+        $this->generate();
+        $todayRecord = \App\Models\AttendanceRecord::query()->where('schedule_id', $this->schedule->id)->firstOrFail();
+
+        $this->travelToWib('2026-11-03 10:00:00');
+        $this->actingAs($this->security->user)
+            ->get('/app')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('App/Dashboard')
+                ->where('attendance.state', 'record_available')
+                ->where('attendance.attendance.id', $todayRecord->id)
+                ->where('attendance.attendance.work_date', '2026-11-03')
+                ->where('attendance.shift.name', 'Siang')
+                ->where('attendance.attendance.status', \App\Models\AttendanceRecord::STATUS_PENDING)
+            );
+
+        $stale->refresh();
+        $this->assertSame('overdue_checkout', $stale->effectiveDisplayStatus(\App\Support\AttendanceClock::nowUtc()));
+        $this->assertNull($stale->check_out_at);
+    }
+
+    public function test_overnight_active_record_within_checkout_window_still_overrides_today_schedule(): void
+    {
+        $this->makeContext();
+        $night = $this->createShift($this->unit, 'Malam', 'M', [
+            'start_time' => '23:00:00',
+            'end_time' => '08:00:00',
+            'end_day_offset' => 1,
+        ]);
+        $this->shift = $night;
+        $overnight = $this->generateForSchedule();
+        $overnight->forceFill([
+            'status' => \App\Models\AttendanceRecord::STATUS_IN_PROGRESS,
+            'check_in_at' => \App\Support\AttendanceClock::wibToUtc('2026-11-02 23:00:00'),
+            'snapshot_locked_at' => \App\Support\AttendanceClock::nowUtc(),
+        ])->save();
+
+        $day = $this->createShift($this->unit, 'Siang', 'S', [
+            'start_time' => '16:00:00',
+            'end_time' => '23:00:00',
+            'end_day_offset' => 0,
+        ]);
+        $this->makeSchedule($day, '2026-11-03');
+        $this->generate();
+
+        $this->travelToWib('2026-11-03 08:30:00');
+        $this->actingAs($this->security->user)
+            ->get('/app')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('App/Dashboard')
+                ->where('attendance.attendance.id', $overnight->id)
+                ->where('attendance.attendance.work_date', '2026-11-02')
+                ->where('attendance.shift.name', 'Malam')
+                ->where('attendance.attendance.status', 'overdue_checkout')
+            );
+    }
 }

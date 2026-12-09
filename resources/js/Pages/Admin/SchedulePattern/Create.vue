@@ -10,12 +10,13 @@ import SchedulePatternForm from './Partials/SchedulePatternForm.vue';
 const props = defineProps({
     units: { type: Array, default: () => [] },
     shifts: { type: Array, default: () => [] },
+    posts: { type: Array, default: () => [] },
 });
 
 const initialCycleLength = 8;
 
 const form = useForm({
-    unit_id: props.units.length === 1 ? props.units[0].value : null,
+    unit_id: '',
     name: '',
     description: '',
     cycle_length: initialCycleLength,
@@ -23,6 +24,7 @@ const form = useForm({
     details: Array.from({ length: initialCycleLength }, (_, index) => ({
         day_order: index + 1,
         shift_id: '',
+        security_post_id: '',
     })),
 });
 
@@ -46,7 +48,7 @@ function submit() {
 
               <Card>
                 <form @submit.prevent="submit">
-<SchedulePatternForm :form="form" :units="units" :shifts="shifts" />
+                    <SchedulePatternForm :form="form" :units="units" :shifts="shifts" :posts="posts" />
 
                 <div class="mt-5 flex justify-end gap-2 border-t border-gray-100 pt-4">
                     <Link

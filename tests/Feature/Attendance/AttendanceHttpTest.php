@@ -712,6 +712,113 @@ class AttendanceHttpTest extends AttendanceTestCase
             );
     }
 
+    public function test_night_shift_checkout_after_midnight_updates_same_record_and_blocks_duplicate(): void
+    {
+        $this->makeContext('2026-12-06', '2026-12-07');
+        $night = $this->createShift($this->unit, 'Malam', 'M', [
+            'start_time' => '19:00:00',
+            'end_time' => '07:00:00',
+            'end_day_offset' => 1,
+        ]);
+        $nextDay = $this->createShift($this->unit, 'Pagi Next', 'PNX', [
+            'start_time' => '07:00:00',
+            'end_time' => '15:00:00',
+            'end_day_offset' => 0,
+        ]);
+        $nightSchedule = $this->makeSchedule($night, '2026-12-06');
+        $nextSchedule = $this->makeSchedule($nextDay, '2026-12-07');
+        $this->generate();
+
+        $nightRecord = AttendanceRecord::query()->where('schedule_id', $nightSchedule->id)->firstOrFail();
+        $this->assertSame('2026-12-06', $nightRecord->work_date?->toDateString());
+
+        $this->travelToWib('2026-12-06 19:00:00');
+        $this->actingAs($this->security->user)
+            ->post("/app/attendance/{$nightRecord->id}/check-in", $this->validGpsPayload())
+            ->assertRedirect();
+
+        $nightRecord->refresh();
+        $this->assertNotNull($nightRecord->check_in_at);
+        $this->assertNull($nightRecord->check_out_at);
+
+        // After midnight: context must still point to the same overnight record (not next day's schedule).
+        $this->travelToWib('2026-12-07 06:30:00');
+        $this->actingAs($this->security->user)
+            ->get('/app/attendance')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('App/Attendance/Index')
+                ->where('state', 'record_available')
+                ->where('attendance.id', $nightRecord->id)
+                ->where('attendance.work_date', '2026-12-06')
+                ->where('attendance.status_label', 'Hadir')
+                ->where('schedule.id', $nightSchedule->id)
+            );
+
+        // Checkout after midnight should close the SAME record.
+        $this->travelToWib('2026-12-07 07:00:00');
+        $this->actingAs($this->security->user)
+            ->post("/app/attendance/{$nightRecord->id}/check-out", $this->validGpsPayload())
+            ->assertRedirect();
+
+        $nightRecord->refresh();
+        $this->assertSame(AttendanceRecord::STATUS_COMPLETED, $nightRecord->status);
+        $this->assertNotNull($nightRecord->check_out_at);
+        $this->assertSame('2026-12-06', $nightRecord->work_date?->toDateString());
+        $this->assertDatabaseCount('attendance_records', 2); // night + next day only, no new record created
+
+        // Same session cannot be completed twice.
+        $this->travelToWib('2026-12-07 07:05:00');
+        $this->actingAs($this->security->user)
+            ->post("/app/attendance/{$nightRecord->id}/check-out", $this->validGpsPayload())
+            ->assertSessionHasErrors('attendance');
+
+        // After completion, context should move to today's (next day) schedule, not the completed night record.
+        $this->actingAs($this->security->user)
+            ->get('/app/attendance')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('attendance.id', AttendanceRecord::query()->where('schedule_id', $nextSchedule->id)->value('id'))
+                ->where('attendance.work_date', '2026-12-07')
+                ->where('shift.name', 'Pagi Next')
+            );
+    }
+
+    public function test_completed_previous_day_record_is_not_selected_as_active_session(): void
+    {
+        $this->makeContext('2026-12-06', '2026-12-07');
+        $night = $this->createShift($this->unit, 'Malam', 'M', [
+            'start_time' => '19:00:00',
+            'end_time' => '07:00:00',
+            'end_day_offset' => 1,
+        ]);
+        $day = $this->createShift($this->unit, 'Pagi', 'PG', [
+            'start_time' => '07:00:00',
+            'end_time' => '15:00:00',
+            'end_day_offset' => 0,
+        ]);
+        $nightSchedule = $this->makeSchedule($night, '2026-12-06');
+        $daySchedule = $this->makeSchedule($day, '2026-12-07');
+        $this->generate();
+
+        $nightRecord = AttendanceRecord::query()->where('schedule_id', $nightSchedule->id)->firstOrFail();
+        $this->travelToWib('2026-12-06 19:00:00');
+        $this->actingAs($this->security->user)->post("/app/attendance/{$nightRecord->id}/check-in", $this->validGpsPayload())->assertRedirect();
+        $this->travelToWib('2026-12-07 07:00:00');
+        $this->actingAs($this->security->user)->post("/app/attendance/{$nightRecord->id}/check-out", $this->validGpsPayload())->assertRedirect();
+
+        $dayRecord = AttendanceRecord::query()->where('schedule_id', $daySchedule->id)->firstOrFail();
+        $this->travelToWib('2026-12-07 08:00:00');
+        $this->actingAs($this->security->user)
+            ->get('/app/attendance')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('attendance.id', $dayRecord->id)
+                ->where('attendance.work_date', '2026-12-07')
+                ->where('attendance.status', AttendanceRecord::STATUS_PENDING)
+            );
+    }
+
     public function test_lateness_snapshot_is_not_recalculated_when_setting_changes(): void
     {
         AttendanceSetting::current()?->update(['late_tolerance_minutes' => 15]);

@@ -141,6 +141,10 @@ class AttendanceGenerator
                 ->with([
                     'security.user:id,unit_id,is_active',
                     'shift',
+                    'securityPost:id,name,latitude,longitude,unit_id',
+                    'schedulePeriod.securityPost:id,name,latitude,longitude,unit_id',
+                    'schedulePeriod.securityTeam:id,name,code,unit_id',
+                    'schedulePeriod.unit:id,unit_name',
                 ])
                 ->where('schedule_period_id', $lockedPeriod->id)
                 ->orderBy('date')
@@ -237,9 +241,10 @@ class AttendanceGenerator
     ): array {
         $shift = $schedule->shift;
         $security = $schedule->security;
-        $post = $period->securityPost;
+        $post = $schedule->securityPost ?? $period->securityPost;
         $team = $period->securityTeam;
         $unit = $period->unit;
+        $effectivePostId = $schedule->security_post_id ?? $period->security_post_id;
         $workDate = $schedule->date->toDateString();
 
         $isWorking = $shift->type === Shift::TYPE_WORKING;
@@ -260,7 +265,7 @@ class AttendanceGenerator
             'schedule_id' => $schedule->id,
             'schedule_period_id' => $period->id,
             'security_id' => $schedule->security_id,
-            'security_post_id' => $period->security_post_id,
+            'security_post_id' => $effectivePostId,
             'shift_id' => $schedule->shift_id,
             'work_date' => $workDate,
             'security_name' => $security?->full_name ?? '-',
@@ -268,7 +273,7 @@ class AttendanceGenerator
             'unit_id' => $period->unit_id,
             'unit_name' => $unit?->unit_name ?? '-',
             'security_team_id' => $period->security_team_id,
-            'security_team_name' => $team?->name ?? '-',
+            'security_team_name' => $team?->name ?? $period->security_team_name ?? '-',
             'security_post_name' => $post?->name ?? '-',
             'shift_name' => $shift->name,
             'shift_code' => $shift->code,

@@ -23,7 +23,7 @@ function toggleActive(row) {
 }
 
 function destroy(row) {
-    if (confirm(`Hapus regu "${row.name}"? Regu yang sudah memiliki riwayat anggota atau periode jadwal tidak dapat dihapus.`)) {
+    if (confirm(`Penghapusan Regu akan menghapus seluruh anggota, riwayat keanggotaan, periode jadwal, dan jadwal harian yang terkait. Riwayat absensi dan aktivitas patroli yang sudah dimulai atau terjadi tetap dipertahankan. Penghapusan ini permanen dan tidak dapat dibatalkan.`)) {
         router.delete(`/admin/security-team/${row.id}`);
     }
 }
@@ -38,7 +38,7 @@ function goToDetail(row) {
         <template #head>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Kode</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Nama Regu</th>
-            <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Pos / Unit</th>
+            <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Unit</th>
             <th class="px-2 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-500">Anggota</th>
             <th class="px-2 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-500">Riwayat</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Status</th>
@@ -59,8 +59,7 @@ function goToDetail(row) {
                 </span>
             </td>
             <td class="px-2 py-3.5 text-sm text-gray-600">
-                {{ row.post_name }}
-                <span class="mt-0.5 block text-xs text-gray-500">{{ row.unit_name }}</span>
+                {{ row.unit_name }}
             </td>
             <td class="px-2 py-3.5 text-center text-sm text-gray-600">
                 {{ row.active_members_count }}
@@ -94,15 +93,9 @@ function goToDetail(row) {
                     </button>
                     <button
                         type="button"
-                        class="inline-flex items-center justify-center rounded-md px-2 py-1 text-xs transition"
-                        :class="row.is_referenced
-                            ? 'cursor-not-allowed text-gray-300'
-                            : 'text-red-600 hover:bg-red-50 hover:text-red-700'"
-                        :disabled="row.is_referenced"
-                        :title="row.is_referenced
-                            ? 'Regu sudah memiliki riwayat anggota atau periode jadwal sehingga tidak dapat dihapus. Nonaktifkan saja.'
-                            : 'Hapus regu'"
-                        @click.stop="!row.is_referenced && destroy(row)"
+                        class="inline-flex items-center justify-center rounded-md px-2 py-1 text-xs text-red-600 transition hover:bg-red-50 hover:text-red-700"
+                        title="Hapus regu"
+                        @click.stop="destroy(row)"
                     >
                         Hapus
                     </button>

@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Schedule;
 use App\Models\SchedulePeriod;
 use App\Models\Security;
-use App\Models\SecurityPost;
 use App\Models\SecurityTeam;
 use App\Models\SecurityTeamMember;
 use App\Models\Unit;
@@ -23,9 +22,6 @@ use Inertia\Response;
 
 class SecurityTeamController extends Controller
 {
-    /**
-     * Security team list.
-     */
     public function index(Request $request): Response
     {
         $search = trim((string) $request->query('search', ''));
@@ -39,7 +35,7 @@ class SecurityTeamController extends Controller
         ];
 
         $sort = (string) $request->query('sort', 'name');
-        if (! array_key_exists($sort, $sortColumns) && ! in_array($sort, ['unit', 'post'], true)) {
+        if (! array_key_exists($sort, $sortColumns) && $sort !== 'unit') {
             $sort = 'name';
         }
         $dir = $request->query('dir', 'asc') === 'desc' ? 'desc' : 'asc';
@@ -50,7 +46,7 @@ class SecurityTeamController extends Controller
         }
 
         $query = SecurityTeam::query()
-            ->with(['securityPost.unit'])
+            ->with(['unit'])
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('security_teams.code', 'like', "%{$search}%")
@@ -64,34 +60,23 @@ class SecurityTeamController extends Controller
 
         $scope = $this->unitScope($request);
         if ($scope !== null) {
-            $query->whereHas('securityPost', fn ($postQuery) => $postQuery->whereIn('unit_id', $scope));
+            $query->whereIn('security_teams.unit_id', $scope);
         }
 
         $filterUnitId = $this->resolveFilterUnitId($request, $scope);
         if ($filterUnitId !== null) {
-            $query->whereHas('securityPost', fn ($postQuery) => $postQuery->where('unit_id', $filterUnitId));
-        }
-
-        $filterPostId = $this->resolveFilterPostId($request, $scope, $filterUnitId);
-        if ($filterPostId !== null) {
-            $query->where('security_teams.security_post_id', $filterPostId);
+            $query->where('security_teams.unit_id', $filterUnitId);
         }
 
         if ($sort === 'unit') {
-            $query->leftJoin('security_posts', 'security_teams.security_post_id', '=', 'security_posts.id')
-                ->leftJoin('units', 'security_posts.unit_id', '=', 'units.id')
+            $query->leftJoin('units', 'security_teams.unit_id', '=', 'units.id')
                 ->orderBy('units.unit_name', $dir)
-                ->select('security_teams.*');
-        } elseif ($sort === 'post') {
-            $query->leftJoin('security_posts', 'security_teams.security_post_id', '=', 'security_posts.id')
-                ->orderBy('security_posts.name', $dir)
                 ->select('security_teams.*');
         } else {
             $query->orderBy($sortColumns[$sort], $dir);
         }
 
         $query->withCount(['activeMembers', 'members', 'schedulePeriods']);
-
         $paginator = $query->paginate(50);
 
         return Inertia::render('Admin/SecurityTeam/Index', [
@@ -108,44 +93,31 @@ class SecurityTeamController extends Controller
             'dir' => $dir,
             'is_active' => $activeFilter,
             'units' => $this->units($scope),
-            'posts' => $this->posts($scope),
             'unit_id' => $filterUnitId ?? '',
-            'security_post_id' => $filterPostId ?? '',
         ]);
     }
 
-    /**
-     * Security team create form.
-     */
     public function create(Request $request): Response
     {
         $scope = $this->unitScope($request);
-
         if ($scope !== null && $request->user()?->unit_id === null) {
             abort(403);
         }
 
         return Inertia::render('Admin/SecurityTeam/Create', [
             'units' => $this->units($scope),
-            'posts' => $this->posts($scope),
         ]);
     }
 
-    /**
-     * Store a newly created security team.
-     */
     public function store(Request $request): RedirectResponse
     {
         $scope = $this->unitScope($request);
-
         if ($scope !== null && $request->user()?->unit_id === null) {
             abort(403);
         }
 
         $this->normalizeInput($request);
-
-        [$validated] = $this->validateTeam($request, null, $scope);
-
+        $validated = $this->validateTeam($request, null, $scope);
         $team = SecurityTeam::create($validated);
 
         app(ActivityLogService::class)->log([
@@ -153,8 +125,8 @@ class SecurityTeamController extends Controller
             'module' => 'Regu',
             'description' => 'Membuat regu: '.$team->name,
             'subject' => $team,
-            'unit_id' => $team->securityPost?->unit_id,
-            'new_values' => $team->only(['name', 'code', 'security_post_id', 'is_active', 'description']),
+            'unit_id' => $team->unit_id,
+            'new_values' => $team->only(['name', 'code', 'unit_id', 'is_active', 'description']),
         ]);
 
         return redirect()
@@ -162,13 +134,10 @@ class SecurityTeamController extends Controller
             ->with('success', 'Regu berhasil ditambahkan.');
     }
 
-    /**
-     * Security team detail with active members and membership history.
-     */
     public function show(Request $request, int $id): Response
     {
         $team = SecurityTeam::query()
-            ->with(['securityPost.unit'])
+            ->with(['unit'])
             ->withCount(['activeMembers', 'members', 'schedulePeriods'])
             ->findOrFail($id);
 
@@ -184,8 +153,6 @@ class SecurityTeamController extends Controller
             $members->pluck('security_id')->unique()->values()->all()
         );
 
-        $referenced = $this->isReferenced($team);
-
         return Inertia::render('Admin/SecurityTeam/Show', [
             'team' => $this->transform($team),
             'activeMembers' => $members->whereNull('left_at')->values()
@@ -197,57 +164,46 @@ class SecurityTeamController extends Controller
             'securityOptions' => $this->securityOptions($team, $this->unitScope($request), $request->user()?->unit_id),
             'teamOptions' => $this->teamOptions($this->unitScope($request), (int) $team->id),
             'canAddMember' => $team->is_active,
-            'canDelete' => ! $referenced,
-            'postLocked' => $referenced,
+            'canDelete' => true,
+            'identityLocked' => $this->isReferenced($team),
         ]);
     }
 
-    /**
-     * Security team edit form.
-     */
     public function edit(Request $request, int $id): Response
     {
         $team = SecurityTeam::query()
-            ->with(['securityPost.unit'])
+            ->with(['unit'])
             ->withCount(['activeMembers', 'members', 'schedulePeriods'])
             ->findOrFail($id);
 
         $this->authorizeScope($request, $team);
 
-        $scope = $this->unitScope($request);
-
         return Inertia::render('Admin/SecurityTeam/Edit', [
             'team' => $this->transform($team),
-            'units' => $this->units($scope),
-            'posts' => $this->posts($scope),
-            'postLocked' => $this->isReferenced($team),
+            'units' => $this->units($this->unitScope($request)),
+            'identityLocked' => $this->isReferenced($team),
         ]);
     }
 
-    /**
-     * Update the specified security team.
-     */
     public function update(Request $request, int $id): RedirectResponse
     {
         $team = SecurityTeam::findOrFail($id);
         $this->authorizeScope($request, $team);
-
         $scope = $this->unitScope($request);
-
         $this->normalizeInput($request);
 
-        [$validated] = $this->validateTeam($request, $team, $scope);
+        $validated = $this->validateTeam($request, $team, $scope);
 
         if (
             $this->isReferenced($team)
-            && (int) $validated['security_post_id'] !== (int) $team->security_post_id
+            && ((int) $validated['unit_id'] !== (int) $team->unit_id || $validated['name'] !== $team->name)
         ) {
             throw ValidationException::withMessages([
-                'security_post_id' => 'Pos jaga regu tidak dapat diubah karena regu sudah memiliki riwayat anggota atau periode jadwal.',
+                'name' => 'Nama/kode dan unit regu tidak dapat diubah karena regu sudah memiliki riwayat anggota atau periode jadwal.',
             ]);
         }
 
-        $old = $team->only(['name', 'code', 'security_post_id', 'is_active', 'description']);
+        $old = $team->only(['name', 'code', 'unit_id', 'is_active', 'description']);
         $team->update($validated);
 
         app(ActivityLogService::class)->log([
@@ -255,9 +211,9 @@ class SecurityTeamController extends Controller
             'module' => 'Regu',
             'description' => 'Mengubah regu: '.$team->name,
             'subject' => $team,
-            'unit_id' => $team->securityPost?->unit_id,
+            'unit_id' => $team->unit_id,
             'old_values' => $old,
-            'new_values' => $team->only(['name', 'code', 'security_post_id', 'is_active', 'description']),
+            'new_values' => $team->only(['name', 'code', 'unit_id', 'is_active', 'description']),
         ]);
 
         return redirect()
@@ -265,14 +221,10 @@ class SecurityTeamController extends Controller
             ->with('success', 'Regu berhasil diperbarui.');
     }
 
-    /**
-     * Toggle the security team active status.
-     */
     public function toggle(Request $request, int $id): RedirectResponse
     {
         $team = SecurityTeam::findOrFail($id);
         $this->authorizeScope($request, $team);
-
         $team->update(['is_active' => ! $team->is_active]);
 
         $message = $team->is_active
@@ -283,26 +235,110 @@ class SecurityTeamController extends Controller
     }
 
     /**
-     * Remove the specified security team when it has no history or periods.
+     * Permanently delete a team and its operational planning data.
+     * Actual started/occurred attendance and patrol activities are preserved as detached historical snapshots.
      */
     public function destroy(Request $request, int $id): RedirectResponse
     {
-        $team = SecurityTeam::findOrFail($id);
+        $team = SecurityTeam::query()->findOrFail($id);
         $this->authorizeScope($request, $team);
 
-        if ($this->isReferenced($team)) {
-            return back()->with(
-                'error',
-                'Regu tidak dapat dihapus karena sudah memiliki riwayat anggota atau periode jadwal. Nonaktifkan regu jika tidak ingin dipakai lagi.'
-            );
-        }
+        $old = $team->only(['id', 'name', 'code', 'unit_id', 'is_active']);
+        $unitId = $team->unit_id;
+        $today = \App\Support\AttendanceClock::todayWib();
 
-        $old = $team->only(['id', 'name', 'code', 'security_post_id', 'is_active']);
-        $unitId = $team->securityPost?->unit_id;
         try {
-            DB::transaction(fn () => $team->delete());
-        } catch (QueryException) {
-            return back()->with('error', 'Tidak dapat menghapus regu yang masih digunakan.');
+            DB::transaction(function () use ($team, $today) {
+                $lockedTeam = SecurityTeam::query()->whereKey($team->id)->lockForUpdate()->firstOrFail();
+
+                $periodIds = SchedulePeriod::query()->where('security_team_id', $lockedTeam->id)->lockForUpdate()->pluck('id');
+                $scheduleIds = Schedule::query()->whereIn('schedule_period_id', $periodIds)->lockForUpdate()->pluck('id');
+
+                $attendanceQuery = \App\Models\AttendanceRecord::query()
+                    ->where(function ($q) use ($periodIds, $scheduleIds, $lockedTeam) {
+                        $q->whereIn('schedule_period_id', $periodIds)
+                            ->orWhereIn('schedule_id', $scheduleIds)
+                            ->orWhere('security_team_id', $lockedTeam->id);
+                    });
+                $historicalAttendanceIds = (clone $attendanceQuery)
+                    ->where(function ($q) {
+                        $q->whereNotNull('check_in_at')->orWhereNotNull('check_out_at')
+                            ->orWhereNotNull('corrected_check_in_at')->orWhereNotNull('corrected_check_out_at')
+                            ->orWhereNotNull('corrected_status')->orWhereNotNull('absent_marked_at')
+                            ->orWhereNotNull('snapshot_locked_at')->orWhereHas('corrections');
+                    })->lockForUpdate()->pluck('id');
+                $planAttendanceIds = (clone $attendanceQuery)->whereNotIn('id', $historicalAttendanceIds)->lockForUpdate()->pluck('id');
+
+                $patrolSessionQuery = \App\Models\PatrolSession::query()
+                    ->where(function ($q) use ($periodIds, $lockedTeam) {
+                        $q->whereIn('schedule_period_id', $periodIds)->orWhere('security_team_id', $lockedTeam->id);
+                    });
+                $historicalPatrolSessionIds = (clone $patrolSessionQuery)
+                    ->where(function ($q) {
+                        $q->whereNotNull('started_at')
+                            ->orWhereIn('status', [\App\Models\PatrolSession::STATUS_ACTIVE, \App\Models\PatrolSession::STATUS_COMPLETED])
+                            ->orWhereHas('scans');
+                    })->lockForUpdate()->pluck('id');
+                $planPatrolSessionIds = (clone $patrolSessionQuery)->whereNotIn('id', $historicalPatrolSessionIds)->lockForUpdate()->pluck('id');
+
+                SchedulePeriod::query()->whereIn('id', $periodIds)->update([
+                    'security_team_name' => DB::raw("COALESCE(security_team_name, " . DB::getPdo()->quote($lockedTeam->name) . ")"),
+                    'security_team_code' => DB::raw("COALESCE(security_team_code, " . DB::getPdo()->quote((string) $lockedTeam->code) . ")"),
+                ]);
+                SecurityTeamMember::query()->where('security_team_id', $lockedTeam->id)->update([
+                    'team_name' => DB::raw("COALESCE(team_name, " . DB::getPdo()->quote($lockedTeam->name) . ")"),
+                    'team_code' => DB::raw("COALESCE(team_code, " . DB::getPdo()->quote((string) $lockedTeam->code) . ")"),
+                ]);
+
+                if ($historicalAttendanceIds->isNotEmpty()) {
+                    \App\Models\AttendanceRecord::query()->whereIn('id', $historicalAttendanceIds)->update([
+                        'schedule_period_id' => null, 'schedule_id' => null, 'security_team_id' => null,
+                        'security_team_name' => DB::raw("COALESCE(security_team_name, " . DB::getPdo()->quote($lockedTeam->name) . ")"),
+                    ]);
+                }
+                if ($historicalPatrolSessionIds->isNotEmpty()) {
+                    \App\Models\PatrolSession::query()->whereIn('id', $historicalPatrolSessionIds)->update([
+                        'schedule_period_id' => null, 'security_team_id' => null,
+                        'team_name' => DB::raw("COALESCE(team_name, " . DB::getPdo()->quote($lockedTeam->name) . ")"),
+                        'team_code' => DB::raw("COALESCE(team_code, " . DB::getPdo()->quote((string) $lockedTeam->code) . ")"),
+                    ]);
+                }
+                if ($scheduleIds->isNotEmpty()) {
+                    \App\Models\PatrolSessionMember::query()
+                        ->whereIn('schedule_id', $scheduleIds)
+                        ->whereIn('patrol_session_id', $historicalPatrolSessionIds)
+                        ->update(['schedule_id' => null]);
+                }
+                if ($planAttendanceIds->isNotEmpty()) {
+                    \App\Models\AttendanceCorrection::query()->whereIn('attendance_record_id', $planAttendanceIds)->delete();
+                    \App\Models\AttendanceRecord::query()->whereIn('id', $planAttendanceIds)->delete();
+                }
+                if ($planPatrolSessionIds->isNotEmpty()) {
+                    \App\Models\PatrolSessionMember::query()->whereIn('patrol_session_id', $planPatrolSessionIds)->delete();
+                    \App\Models\PatrolSessionPoint::query()->whereIn('patrol_session_id', $planPatrolSessionIds)->delete();
+                    \App\Models\PatrolSession::query()->whereIn('id', $planPatrolSessionIds)->delete();
+                }
+
+                \App\Models\AttendanceGenerationAnomaly::query()->where(function ($q) use ($periodIds, $scheduleIds) {
+                    $q->whereIn('schedule_period_id', $periodIds)->orWhereIn('schedule_id', $scheduleIds);
+                })->delete();
+                Schedule::query()->whereIn('schedule_period_id', $periodIds)->delete();
+                \App\Models\SchedulePeriodMember::query()->whereIn('schedule_period_id', $periodIds)->delete();
+                SchedulePeriod::query()->whereIn('id', $periodIds)->delete();
+
+                $activeMembers = SecurityTeamMember::query()->where('security_team_id', $lockedTeam->id)->whereNull('left_at')->lockForUpdate()->get();
+                foreach ($activeMembers as $member) {
+                    $leftAt = $today;
+                    if ($member->joined_at && Carbon::parse($member->joined_at)->toDateString() > $leftAt) {
+                        $leftAt = Carbon::parse($member->joined_at)->toDateString();
+                    }
+                    $member->forceFill(['left_at' => $leftAt, 'active_security_id' => null])->save();
+                }
+                SecurityTeamMember::query()->where('security_team_id', $lockedTeam->id)->delete();
+                $lockedTeam->delete();
+            });
+        } catch (QueryException $e) {
+            return back()->with('error', 'Regu tidak dapat dihapus.');
         }
 
         app(ActivityLogService::class)->log([
@@ -315,17 +351,13 @@ class SecurityTeamController extends Controller
             'old_values' => $old,
         ]);
 
-        return redirect()
-            ->route('admin.security-team.index')
-            ->with('success', 'Regu berhasil dihapus.');
+        return redirect()->route('admin.security-team.index')
+            ->with('success', 'Regu berhasil dihapus. Periode dan jadwal terkait dihapus, riwayat absensi/patroli aktual tetap dipertahankan.');
     }
 
-    /**
-     * Add a member to a team or move an active member to another team.
-     */
     public function storeMember(Request $request, int $id): RedirectResponse
     {
-        $team = SecurityTeam::query()->with(['securityPost.unit'])->findOrFail($id);
+        $team = SecurityTeam::query()->with(['unit'])->findOrFail($id);
         $this->authorizeScope($request, $team);
 
         $validated = $request->validate([
@@ -338,169 +370,90 @@ class SecurityTeamController extends Controller
 
         $securityIds = collect($validated['security_ids'] ?? [])
             ->merge(isset($validated['security_id']) ? [$validated['security_id']] : [])
-            ->map(fn ($id) => (int) $id)
-            ->filter()
-            ->unique()
-            ->values();
+            ->map(fn ($id) => (int) $id)->filter()->unique()->values();
 
         if ($securityIds->isEmpty()) {
-            throw ValidationException::withMessages([
-                'security_id' => 'Satpam wajib dipilih.',
-            ]);
+            throw ValidationException::withMessages(['security_id' => 'Satpam wajib dipilih.']);
         }
 
         $target = $team;
-
-        if (
-            ! empty($validated['target_security_team_id'])
-            && (int) $validated['target_security_team_id'] !== (int) $team->id
-        ) {
-            $target = SecurityTeam::query()
-                ->with(['securityPost.unit'])
-                ->findOrFail((int) $validated['target_security_team_id']);
-
+        if (! empty($validated['target_security_team_id']) && (int) $validated['target_security_team_id'] !== (int) $team->id) {
+            $target = SecurityTeam::query()->with(['unit'])->findOrFail((int) $validated['target_security_team_id']);
             $this->authorizeScope($request, $target);
         }
 
         if (! $target->is_active) {
-            $errorKey = (int) $target->id === (int) $team->id
-                ? 'security_id'
-                : 'target_security_team_id';
-
-            throw ValidationException::withMessages([
-                $errorKey => 'Regu nonaktif sehingga tidak dapat menerima anggota baru.',
-            ]);
+            $errorKey = (int) $target->id === (int) $team->id ? 'security_id' : 'target_security_team_id';
+            throw ValidationException::withMessages([$errorKey => 'Regu nonaktif sehingga tidak dapat menerima anggota baru.']);
         }
 
-        $postUnit = $team->securityPost?->unit;
-        $allowedUnitIds = $postUnit !== null
-            ? $postUnit->descendantIds()
-            : [];
-
         $scope = $this->unitScope($request);
-
         $exactUnitId = $request->user()?->unit_id;
 
-        DB::transaction(function () use ($target, $securityIds, $validated, $allowedUnitIds, $scope, $exactUnitId) {
+        DB::transaction(function () use ($target, $securityIds, $validated, $scope, $exactUnitId) {
             foreach ($securityIds as $securityId) {
                 $security = Security::query()->with(['user.unit'])->findOrFail((int) $securityId);
 
                 if ($security->user === null || $security->user->unit_id === null) {
-                    throw ValidationException::withMessages([
-                        'security_id' => 'Satpam belum memiliki user atau unit yang valid.',
-                    ]);
+                    throw ValidationException::withMessages(['security_id' => 'Satpam belum memiliki user atau unit yang valid.']);
                 }
-
                 if ($scope !== null && ! in_array((int) $security->user->unit_id, $scope, true)) {
-                    throw ValidationException::withMessages([
-                        'security_id' => 'Satpam berada di luar unit yang dapat diakses.',
-                    ]);
+                    throw ValidationException::withMessages(['security_id' => 'Satpam berada di luar unit yang dapat diakses.']);
                 }
-
                 if ($exactUnitId !== null && (int) $security->user->unit_id !== (int) $exactUnitId) {
-                    throw ValidationException::withMessages([
-                        'security_id' => 'Satpam berada di luar unit yang dapat diakses.',
-                    ]);
+                    throw ValidationException::withMessages(['security_id' => 'Satpam berada di luar unit yang dapat diakses.']);
                 }
-
-                if ($allowedUnitIds !== [] && ! in_array((int) $security->user->unit_id, $allowedUnitIds, true)) {
-                    throw ValidationException::withMessages([
-                        'security_id' => 'Unit satpam tidak sesuai dengan unit pos jaga regu.',
-                    ]);
+                if ((int) $security->user->unit_id !== (int) $target->unit_id) {
+                    throw ValidationException::withMessages(['security_id' => 'Satpam harus berasal dari unit yang sama dengan regu.']);
                 }
 
                 $target->assignMember($security, $validated['joined_at']);
             }
         });
 
-        $response = redirect()
-            ->route('admin.security-team.show', $team->id)
-            ->with('success', 'Anggota regu berhasil ditambahkan.');
-
+        $response = redirect()->route('admin.security-team.show', $team->id)->with('success', 'Anggota regu berhasil ditambahkan.');
         foreach ($securityIds as $securityId) {
             if ($this->hasRunningSchedule((int) $securityId)) {
-                $response->with(
-                    'warning',
-                    'Satpam ini masih memiliki jadwal pada periode draft/aktif. Jadwal dan snapshot periode tidak diubah oleh perubahan keanggotaan.'
-                );
+                $response->with('warning', 'Satpam ini masih memiliki jadwal pada periode draft/aktif. Jadwal dan snapshot periode tidak diubah oleh perubahan keanggotaan.');
                 break;
             }
         }
-
         return $response;
     }
 
-    /**
-     * End an active team membership by setting left_at.
-     */
     public function endMember(Request $request, int $id, int $memberId): RedirectResponse
     {
-        $team = SecurityTeam::query()->with(['securityPost.unit'])->findOrFail($id);
+        $team = SecurityTeam::query()->findOrFail($id);
         $this->authorizeScope($request, $team);
 
-        $validated = $request->validate([
-            'left_at' => ['required', 'date_format:Y-m-d'],
-        ]);
+        $validated = $request->validate(['left_at' => ['required', 'date_format:Y-m-d']]);
 
         $member = DB::transaction(function () use ($team, $memberId, $validated) {
-            $member = SecurityTeamMember::query()
-                ->whereKey($memberId)
-                ->where('security_team_id', $team->id)
-                ->firstOrFail();
-
-            // Keep the lock order consistent with assignment: parent security
-            // row first, then the membership row.
-            Security::query()
-                ->whereKey($member->security_id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            $member = SecurityTeamMember::query()
-                ->whereKey($memberId)
-                ->where('security_team_id', $team->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $member = SecurityTeamMember::query()->whereKey($memberId)->where('security_team_id', $team->id)->firstOrFail();
+            Security::query()->whereKey($member->security_id)->lockForUpdate()->firstOrFail();
+            $member = SecurityTeamMember::query()->whereKey($memberId)->where('security_team_id', $team->id)->lockForUpdate()->firstOrFail();
 
             if ($member->left_at !== null) {
-                throw ValidationException::withMessages([
-                    'left_at' => 'Keanggotaan ini sudah berakhir.',
-                ]);
+                throw ValidationException::withMessages(['left_at' => 'Keanggotaan ini sudah berakhir.']);
             }
-
             $leftAt = Carbon::parse($validated['left_at'])->startOfDay();
-
             if ($leftAt->lt($member->joined_at)) {
-                throw ValidationException::withMessages([
-                    'left_at' => 'Tanggal berakhir tidak boleh lebih awal dari tanggal bergabung.',
-                ]);
+                throw ValidationException::withMessages(['left_at' => 'Tanggal berakhir tidak boleh lebih awal dari tanggal bergabung.']);
             }
-
             $member->update(['left_at' => $leftAt->toDateString()]);
-
             return $member;
         });
 
-        $response = redirect()
-            ->route('admin.security-team.show', $team->id)
-            ->with('success', 'Keanggotaan regu berhasil diakhiri.');
-
+        $response = redirect()->route('admin.security-team.show', $team->id)->with('success', 'Keanggotaan regu berhasil diakhiri.');
         if ($this->hasRunningSchedule((int) $member->security_id)) {
-            $response->with(
-                'warning',
-                'Satpam ini masih memiliki jadwal pada periode draft/aktif. Jadwal dan snapshot periode tidak diubah oleh perubahan keanggotaan.'
-            );
+            $response->with('warning', 'Satpam ini masih memiliki jadwal pada periode draft/aktif. Jadwal dan snapshot periode tidak diubah oleh perubahan keanggotaan.');
         }
-
         return $response;
     }
 
-    /**
-     * @param  array<int, int>|null  $scope
-     * @return array{0: array<string, mixed>, 1: SecurityPost}
-     */
     private function validateTeam(Request $request, ?SecurityTeam $team, ?array $scope): array
     {
-        $postId = (int) $request->input('security_post_id');
+        $unitId = (int) $request->input('unit_id');
         $name = trim((string) $request->input('name'));
 
         if ($team !== null && $this->isReferenced($team) && $name !== $team->name) {
@@ -509,51 +462,34 @@ class SecurityTeamController extends Controller
             ]);
         }
 
-        $request->merge([
-            'code' => SecurityTeam::codeForName($name),
-        ]);
+        $request->merge(['code' => SecurityTeam::codeForName($name)]);
 
         $validated = $request->validate([
-            'security_post_id' => ['required', 'integer', 'exists:security_posts,id'],
+            'unit_id' => ['required', 'integer', 'exists:units,id'],
             'name' => [
-                'required',
-                'string',
-                Rule::in(array_values(SecurityTeam::NAMES)),
-                Rule::unique('security_teams', 'name')
-                    ->where(fn ($query) => $query->where('security_post_id', $postId))
-                    ->ignore($team?->id),
+                'required', 'string', Rule::in(array_values(SecurityTeam::NAMES)),
+                Rule::unique('security_teams', 'name')->where(fn ($query) => $query->where('unit_id', $unitId))->ignore($team?->id),
             ],
             'code' => [
-                'required',
-                'string',
-                Rule::in(array_keys(SecurityTeam::NAMES)),
-                Rule::unique('security_teams', 'code')
-                    ->where(fn ($query) => $query->where('security_post_id', $postId))
-                    ->ignore($team?->id),
+                'required', 'string', Rule::in(array_keys(SecurityTeam::NAMES)),
+                Rule::unique('security_teams', 'code')->where(fn ($query) => $query->where('unit_id', $unitId))->ignore($team?->id),
             ],
             'description' => ['nullable', 'string', 'max:2000'],
             'is_active' => ['nullable', 'boolean'],
         ]);
 
-        $post = SecurityPost::query()->with('unit')->findOrFail($postId);
-
-        if ($scope !== null && ! in_array((int) $post->unit_id, $scope, true)) {
-            throw ValidationException::withMessages([
-                'security_post_id' => 'Pos jaga berada di luar unit yang dapat diakses.',
-            ]);
+        $unit = Unit::query()->findOrFail($unitId);
+        if ($scope !== null && ! in_array((int) $unit->id, $scope, true)) {
+            throw ValidationException::withMessages(['unit_id' => 'Unit berada di luar akses Anda.']);
         }
 
-        $validated['is_active'] = $request->has('is_active')
-            ? $request->boolean('is_active')
-            : ($team?->is_active ?? true);
-
-        return [$validated, $post];
+        $validated['is_active'] = $request->has('is_active') ? $request->boolean('is_active') : ($team?->is_active ?? true);
+        return $validated;
     }
 
     private function normalizeInput(Request $request): void
     {
         $description = trim((string) $request->input('description', ''));
-
         $request->merge([
             'name' => trim((string) $request->input('name')),
             'description' => $description === '' ? null : $description,
@@ -569,33 +505,19 @@ class SecurityTeamController extends Controller
     {
         return Schedule::query()
             ->where('security_id', $securityId)
-            ->whereHas('schedulePeriod', fn ($query) => $query->whereIn('status', [
-                SchedulePeriod::STATUS_DRAFT,
-                SchedulePeriod::STATUS_ACTIVE,
-            ]))
+            ->whereHas('schedulePeriod', fn ($query) => $query->whereIn('status', [SchedulePeriod::STATUS_DRAFT, SchedulePeriod::STATUS_ACTIVE]))
             ->exists();
     }
 
-    /**
-     * @param  array<int, int>  $securityIds
-     * @return array<int, int>
-     */
     private function runningScheduleSecurityIds(array $securityIds): array
     {
         if ($securityIds === []) {
             return [];
         }
-
         return Schedule::query()
             ->whereIn('security_id', $securityIds)
-            ->whereHas('schedulePeriod', fn ($query) => $query->whereIn('status', [
-                SchedulePeriod::STATUS_DRAFT,
-                SchedulePeriod::STATUS_ACTIVE,
-            ]))
-            ->distinct()
-            ->pluck('security_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+            ->whereHas('schedulePeriod', fn ($query) => $query->whereIn('status', [SchedulePeriod::STATUS_DRAFT, SchedulePeriod::STATUS_ACTIVE]))
+            ->distinct()->pluck('security_id')->map(fn ($id) => (int) $id)->all();
     }
 
     private function listItem(SecurityTeam $team): array
@@ -607,11 +529,8 @@ class SecurityTeamController extends Controller
             'description' => $team->description,
             'is_active' => $team->is_active,
             'status' => $team->is_active ? 'Aktif' : 'Nonaktif',
-            'security_post_id' => $team->security_post_id,
-            'post_code' => $team->securityPost?->post_code,
-            'post_name' => $team->securityPost?->name ?? '-',
-            'unit_id' => $team->securityPost?->unit_id,
-            'unit_name' => $team->securityPost?->unit?->unit_name ?? '-',
+            'unit_id' => $team->unit_id,
+            'unit_name' => $team->unit?->unit_name ?? '-',
             'active_members_count' => (int) ($team->active_members_count ?? 0),
             'members_count' => (int) ($team->members_count ?? 0),
             'schedule_periods_count' => (int) ($team->schedule_periods_count ?? 0),
@@ -629,11 +548,8 @@ class SecurityTeamController extends Controller
             'description' => $team->description,
             'is_active' => $team->is_active,
             'status' => $team->is_active ? 'Aktif' : 'Nonaktif',
-            'security_post_id' => $team->security_post_id,
-            'post_code' => $team->securityPost?->post_code,
-            'post_name' => $team->securityPost?->name ?? '-',
-            'unit_id' => $team->securityPost?->unit_id,
-            'unit_name' => $team->securityPost?->unit?->unit_name ?? '-',
+            'unit_id' => $team->unit_id,
+            'unit_name' => $team->unit?->unit_name ?? '-',
             'active_members_count' => (int) ($team->active_members_count ?? 0),
             'members_count' => (int) ($team->members_count ?? 0),
             'schedule_periods_count' => (int) ($team->schedule_periods_count ?? 0),
@@ -643,9 +559,6 @@ class SecurityTeamController extends Controller
         ];
     }
 
-    /**
-     * @param  array<int, int>  $runningIds
-     */
     private function memberItem(SecurityTeamMember $member, array $runningIds): array
     {
         return [
@@ -662,40 +575,21 @@ class SecurityTeamController extends Controller
         ];
     }
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
     private function securityOptions(SecurityTeam $team, ?array $scope = null, ?int $exactUnitId = null): array
     {
-        $team->loadMissing('securityPost.unit');
-
-        $postUnitId = $team->securityPost?->unit_id;
-        $unitIds = $postUnitId !== null
-            ? ($team->securityPost?->unit?->descendantIds() ?? [$postUnitId])
-            : [];
-
-        if ($unitIds === []) {
-            return [];
-        }
-
+        $unitIds = $team->unit_id !== null ? [(int) $team->unit_id] : [];
         if ($scope !== null) {
             $unitIds = array_values(array_intersect($unitIds, $scope));
         }
-
         if ($exactUnitId !== null) {
             $unitIds = array_values(array_intersect($unitIds, [$exactUnitId]));
         }
-
         if ($unitIds === []) {
             return [];
         }
 
         return Security::query()
-            ->with([
-                'user:id,unit_id',
-                'user.unit:id,unit_name',
-                'activeSecurityTeamMembership.securityTeam:id,name,code',
-            ])
+            ->with(['user:id,unit_id', 'user.unit:id,unit_name', 'activeSecurityTeamMembership.securityTeam:id,name,code'])
             ->whereHas('user', fn ($query) => $query->whereIn('unit_id', $unitIds))
             ->orderBy('full_name')
             ->get(['id', 'user_id', 'full_name', 'registration_number'])
@@ -709,176 +603,67 @@ class SecurityTeamController extends Controller
                 'active_team_code' => $security->activeSecurityTeamMembership?->securityTeam?->code,
                 'eligible' => true,
                 'disabled_reason' => null,
-            ])
-            ->toArray();
+            ])->toArray();
     }
 
-    /**
-     * @param  array<int, int>|null  $scope
-     * @return array<int, array<string, mixed>>
-     */
     private function teamOptions(?array $scope, ?int $excludeId = null): array
     {
         return SecurityTeam::query()
             ->where('is_active', true)
             ->when($excludeId !== null, fn ($query) => $query->whereKeyNot($excludeId))
-            ->when($scope !== null, function ($query) use ($scope) {
-                $query->whereHas('securityPost', fn ($postQuery) => $postQuery->whereIn('unit_id', $scope));
-            })
-            ->with(['securityPost.unit'])
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
+            ->with(['unit:id,unit_name'])
             ->orderBy('name')
-            ->get(['id', 'security_post_id', 'name', 'code'])
+            ->get(['id', 'unit_id', 'name', 'code'])
             ->map(fn (SecurityTeam $team) => [
                 'value' => $team->id,
-                'label' => $team->code.' — '.$team->name,
-                'security_post_id' => $team->security_post_id,
-                'post_name' => $team->securityPost?->name,
-                'unit_id' => $team->securityPost?->unit_id,
-                'unit_name' => $team->securityPost?->unit?->unit_name,
-            ])
-            ->toArray();
+                'label' => $team->code.' - '.$team->name,
+                'unit_id' => $team->unit_id,
+                'unit_name' => $team->unit?->unit_name,
+            ])->toArray();
     }
 
-    /**
-     * @param  array<int, int>|null  $scope
-     * @return array<int, array{value: int, label: string}>
-     */
     private function units(?array $scope): array
     {
         return Unit::query()
             ->when($scope !== null, fn ($query) => $query->whereIn('id', $scope))
             ->orderBy('unit_name')
             ->get(['id', 'unit_name'])
-            ->map(fn (Unit $unit) => [
-                'value' => $unit->id,
-                'label' => $unit->unit_name,
-            ])
+            ->map(fn (Unit $unit) => ['value' => $unit->id, 'label' => $unit->unit_name])
             ->toArray();
     }
 
-    /**
-     * @param  array<int, int>|null  $scope
-     * @return array<int, array{value: int, label: string, unit_id: int}>
-     */
-    private function posts(?array $scope): array
-    {
-        return SecurityPost::query()
-            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
-            ->orderBy('name')
-            ->get(['id', 'unit_id', 'post_code', 'name'])
-            ->map(fn (SecurityPost $post) => [
-                'value' => $post->id,
-                'label' => $post->post_code.' — '.$post->name,
-                'unit_id' => $post->unit_id,
-            ])
-            ->toArray();
-    }
-
-    /**
-     * Unit scope for the current user.
-     *
-     * - null  => unlimited (superadmin).
-     * - array => allowed unit ids (user unit + descendants), [] when none.
-     *
-     * @return array<int, int>|null
-     */
     private function unitScope(Request $request): ?array
     {
         $user = $request->user();
-
-        if ($user === null) {
-            return [];
-        }
-
-        if ($user->role === 'superadmin') {
-            return null;
-        }
-
-        if (! in_array($user->role, ['security', 'admin'], true) || $user->unit_id === null) {
-            return [];
-        }
+        if ($user === null) return [];
+        if ($user->role === 'superadmin') return null;
+        if (! in_array($user->role, ['security', 'admin'], true) || $user->unit_id === null) return [];
 
         return array_map('intval', $user->unit?->descendantIds() ?? [$user->unit_id]);
     }
 
     private function authorizeScope(Request $request, SecurityTeam $team): void
     {
-        $team->loadMissing('securityPost');
-
         $scope = $this->unitScope($request);
-        $unitId = $team->securityPost?->unit_id;
-
+        $unitId = $team->unit_id;
         if ($scope !== null && ($unitId === null || ! in_array((int) $unitId, $scope, true))) {
             abort(403);
         }
     }
 
-    /**
-     * Effective unit filter for the list (scope-safe).
-     *
-     * @param  array<int, int>|null  $scope
-     */
     private function resolveFilterUnitId(Request $request, ?array $scope): ?int
     {
         if (! $request->query->has('unit_id')) {
-            if ($scope === null) {
-                return null;
-            }
-
+            if ($scope === null) return null;
             $userUnitId = $request->user()?->unit_id;
-
-            return $userUnitId !== null && in_array((int) $userUnitId, $scope, true)
-                ? (int) $userUnitId
-                : null;
+            return $userUnitId !== null && in_array((int) $userUnitId, $scope, true) ? (int) $userUnitId : null;
         }
 
         $raw = trim((string) $request->query('unit_id', ''));
-
-        if ($raw === '' || ! is_numeric($raw)) {
-            return null;
-        }
-
+        if ($raw === '' || ! is_numeric($raw)) return null;
         $candidate = (int) $raw;
-
-        if ($scope !== null && ! in_array($candidate, $scope, true)) {
-            return null;
-        }
-
+        if ($scope !== null && ! in_array($candidate, $scope, true)) return null;
         return $candidate;
-    }
-
-    /**
-     * @param  array<int, int>|null  $scope
-     */
-    private function resolveFilterPostId(Request $request, ?array $scope, ?int $unitId): ?int
-    {
-        $postId = $this->queryInt($request, 'security_post_id');
-
-        if ($postId === null) {
-            return null;
-        }
-
-        $post = SecurityPost::query()->find($postId);
-
-        if ($post === null) {
-            return null;
-        }
-
-        if ($scope !== null && ! in_array((int) $post->unit_id, $scope, true)) {
-            return null;
-        }
-
-        if ($unitId !== null && (int) $post->unit_id !== $unitId) {
-            return null;
-        }
-
-        return $postId;
-    }
-
-    private function queryInt(Request $request, string $key): ?int
-    {
-        $raw = trim((string) $request->query($key, ''));
-
-        return $raw !== '' && is_numeric($raw) ? (int) $raw : null;
     }
 }

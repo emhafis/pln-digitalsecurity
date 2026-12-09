@@ -49,7 +49,7 @@ class SecurityTeam extends Model
     }
 
     protected $fillable = [
-        'security_post_id',
+        'unit_id',
         'name',
         'code',
         'description',
@@ -60,9 +60,9 @@ class SecurityTeam extends Model
         'is_active' => 'boolean',
     ];
 
-    public function securityPost(): BelongsTo
+    public function unit(): BelongsTo
     {
-        return $this->belongsTo(SecurityPost::class, 'security_post_id');
+        return $this->belongsTo(Unit::class, 'unit_id');
     }
 
     public function members(): HasMany
@@ -86,19 +86,17 @@ class SecurityTeam extends Model
     }
 
     /**
-     * Determine whether the security personnel's unit is inside the post's unit scope.
+     * Security eligibility is based on the same owning unit as the team.
      */
     public function acceptsSecurity(Security $security): bool
     {
         $securityUnitId = $security->user?->unit_id;
-        $post = $this->securityPost;
-        $postUnit = $post?->unit;
 
-        if ($securityUnitId === null || $postUnit === null) {
+        if ($securityUnitId === null || $this->unit_id === null) {
             return false;
         }
 
-        return in_array((int) $securityUnitId, $postUnit->descendantIds(), true);
+        return (int) $securityUnitId === (int) $this->unit_id;
     }
 
     /**
@@ -122,7 +120,7 @@ class SecurityTeam extends Model
 
         if (! $this->acceptsSecurity($security)) {
             throw ValidationException::withMessages([
-                'security_id' => 'Unit satpam tidak sesuai dengan unit pos jaga regu.',
+                'security_id' => 'Satpam harus berasal dari unit yang sama dengan regu.',
             ]);
         }
 
@@ -156,6 +154,8 @@ class SecurityTeam extends Model
 
                 return $this->members()->create([
                     'security_id' => $security->id,
+                    'team_name' => $this->name,
+                    'team_code' => $this->code,
                     'joined_at' => $joined->toDateString(),
                     'left_at' => $left?->toDateString(),
                 ]);

@@ -16,15 +16,12 @@ const props = defineProps({
     dir: { type: String, default: 'asc' },
     is_active: { type: [String, Number], default: '' },
     units: { type: Array, default: () => [] },
-    posts: { type: Array, default: () => [] },
     unit_id: { type: [String, Number], default: '' },
-    security_post_id: { type: [String, Number], default: '' },
 });
 
 const search = ref(props.search);
 const sort = ref({ by: props.sort, dir: props.dir });
 const unitId = ref(props.unit_id ?? '');
-const postId = ref(props.security_post_id ?? '');
 const status = ref(props.is_active ?? '');
 let debounce = null;
 
@@ -32,7 +29,6 @@ function applyQuery(page = 1) {
     router.get('/admin/security-team', {
         search: search.value,
         unit_id: unitId.value,
-        security_post_id: postId.value,
         is_active: status.value,
         sort: sort.value.by,
         dir: sort.value.dir,
@@ -54,15 +50,7 @@ watch(search, () => {
 });
 
 watch(sort, () => applyQuery(1));
-watch(unitId, () => {
-    if (postId.value !== '') {
-        postId.value = '';
-        return;
-    }
-
-    applyQuery(1);
-});
-watch(postId, () => applyQuery(1));
+watch(unitId, () => applyQuery(1));
 watch(status, () => applyQuery(1));
 </script>
 
@@ -71,7 +59,7 @@ watch(status, () => applyQuery(1));
         <div class="space-y-6">
             <PageHeader
                 title="Data Regu"
-                description="Kelola regu keamanan per pos jaga beserta keanggotaannya."
+                description="Kelola regu keamanan per unit beserta keanggotaannya."
                 :breadcrumb="[
                     { label: 'Data Regu', href: '/admin/security-team' },
                     { label: 'Main' },
@@ -94,10 +82,8 @@ watch(status, () => applyQuery(1));
                     v-model="search"
                     v-model:sort="sort"
                     v-model:unit="unitId"
-                    v-model:post="postId"
                     v-model:status="status"
                     :units="units"
-                    :posts="posts"
                     :count="meta.total"
                     placeholder="Cari kode atau nama regu..."
                 />

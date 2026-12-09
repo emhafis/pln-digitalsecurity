@@ -30,7 +30,7 @@ class AttendanceReadinessChecker
             ->with([
                 'unit:id,unit_name',
                 'securityPost:id,name,latitude,longitude,unit_id',
-                'securityTeam:id,name,code,security_post_id,is_active',
+                'securityTeam:id,name,code,unit_id,is_active',
             ])
             ->orderBy('start_date')
             ->orderBy('id');
@@ -109,7 +109,7 @@ class AttendanceReadinessChecker
         $period->loadMissing([
             'unit:id,unit_name',
             'securityPost:id,name,latitude,longitude,unit_id',
-            'securityTeam:id,name,code,security_post_id,is_active',
+            'securityTeam:id,name,code,unit_id,is_active',
         ]);
 
         $globalReady ??= $this->checkGlobalSettings()['ready'];
@@ -119,6 +119,7 @@ class AttendanceReadinessChecker
                 'security.user:id,unit_id,is_active,role',
                 'shift:id,unit_id,name,code,type,start_time,end_time,end_day_offset,is_active',
                 'schedulePeriodMember:id,schedule_period_id,security_id',
+                'securityPost:id,name,latitude,longitude,unit_id',
             ])
             ->where('schedule_period_id', $period->id)
             ->orderBy('date')
@@ -240,24 +241,40 @@ class AttendanceReadinessChecker
             );
         }
 
-        if ($period->securityPost === null) {
+        $effectivePost = $schedule->securityPost ?? $period->securityPost;
+        $effectivePostId = $schedule->security_post_id ?? $period->security_post_id;
+
+        if ($effectivePostId === null || $effectivePost === null) {
             $issues[] = $issue(
                 'invalid_schedule_relation',
-                "{$name} ({$dateLabel}): Pos Jaga periode tidak ditemukan."
+                "{$name} ({$dateLabel}): Pos Jaga jadwal/periode tidak ditemukan."
+            );
+        } elseif ((int) $effectivePost->unit_id !== (int) $period->unit_id) {
+            $issues[] = $issue(
+                'invalid_schedule_relation',
+                "{$name} ({$dateLabel}): Pos Jaga {$effectivePost->name} bukan milik unit periode."
             );
         }
 
-        if ($period->securityTeam === null
-            || (int) $period->securityTeam->security_post_id !== (int) $period->security_post_id) {
-            $issues[] = $issue(
-                'invalid_schedule_relation',
-                "{$name} ({$dateLabel}): regu tidak sesuai dengan Pos Jaga periode."
-            );
-        } elseif (! $period->securityTeam->is_active) {
-            $issues[] = $issue(
-                'invalid_schedule_relation',
-                "{$name} ({$dateLabel}): regu periode sedang tidak aktif."
-            );
+        // Team is optional for historical periods whose team was permanently deleted.
+        // For periods that still have a team reference, keep strict validation.
+        if ($period->security_team_id !== null) {
+            if ($period->securityTeam === null) {
+                $issues[] = $issue(
+                    'invalid_schedule_relation',
+                    "{$name} ({$dateLabel}): regu periode tidak ditemukan."
+                );
+            } elseif ((int) $period->securityTeam->unit_id !== (int) $period->unit_id) {
+                $issues[] = $issue(
+                    'invalid_schedule_relation',
+                    "{$name} ({$dateLabel}): regu tidak sesuai dengan unit periode."
+                );
+            } elseif (! $period->securityTeam->is_active) {
+                $issues[] = $issue(
+                    'invalid_schedule_relation',
+                    "{$name} ({$dateLabel}): regu periode sedang tidak aktif."
+                );
+            }
         }
 
         if ($schedule->shift_id === null) {
@@ -308,10 +325,10 @@ class AttendanceReadinessChecker
                 );
             }
 
-            if ($hasWorkingSchedules && ! $this->postHasCoordinates($period)) {
+            if ($hasWorkingSchedules && ! $this->postModelHasCoordinates($effectivePost)) {
                 $issues[] = $issue(
                     'missing_post_coordinates',
-                    "{$name} ({$dateLabel}): koordinat Pos Jaga ".($period->securityPost?->name ?? '-').' belum tersedia.'
+                    "{$name} ({$dateLabel}): koordinat Pos Jaga ".($effectivePost?->name ?? '-').' belum tersedia.'
                 );
             }
         }
@@ -345,8 +362,11 @@ class AttendanceReadinessChecker
 
     private function postHasCoordinates(SchedulePeriod $period): bool
     {
-        $post = $period->securityPost;
+        return $this->postModelHasCoordinates($period->securityPost);
+    }
 
+    private function postModelHasCoordinates($post): bool
+    {
         if ($post === null) {
             return false;
         }

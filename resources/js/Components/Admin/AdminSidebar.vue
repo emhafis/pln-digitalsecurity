@@ -41,8 +41,8 @@ const mainNav = [
 ];
 
 const operationalNav = computed(() => [
-    { label: 'Periode Jadwal', href: '/admin/schedule-period' },
-    { label: 'Kalender & Monitoring', href: '/admin/schedule-calendar' },
+    { label: 'Buat Jadwal', href: '/admin/schedule-period' },
+    { label: 'Daftar Jadwal', href: '/admin/schedule-calendar' },
     { label: 'Monitoring Patroli', href: '/admin/patrol-session' },
     { label: 'Laporan Patroli', href: '/admin/patrol-report' },
     { label: 'Monitoring Kunjungan', href: '/admin/guest-book' },

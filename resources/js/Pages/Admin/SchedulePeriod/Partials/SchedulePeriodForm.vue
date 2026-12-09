@@ -1,15 +1,16 @@
-<script setup>
+﻿<script setup>
 import { computed, ref, watch } from 'vue';
+import { XMarkIcon } from '@heroicons/vue/24/outline';
 import InputLabel from '@/Components/Admin/InputLabel.vue';
 import InputError from '@/Components/Admin/InputError.vue';
 import TextInput from '@/Components/Admin/TextInput.vue';
 import SearchSelect from '@/Components/Admin/SearchSelect.vue';
 import Select from '@/Components/Admin/Select.vue';
+import RotationCyclePreview from './RotationCyclePreview.vue';
 
 const props = defineProps({
     form: { type: Object, required: true },
     units: { type: Array, default: () => [] },
-    posts: { type: Array, default: () => [] },
     teams: { type: Array, default: () => [] },
     patterns: { type: Array, default: () => [] },
     securities: { type: Array, default: () => [] },
@@ -60,17 +61,13 @@ syncPeriodName();
 
 watch(() => [props.form.month, props.form.year], syncPeriodName);
 
-const filteredPosts = computed(() => props.posts.filter(
-    (item) => !props.form.unit_id || String(item.unit_id) === String(props.form.unit_id)
-));
-
 const filteredTeams = computed(() => {
-    if (!props.form.unit_id || !props.form.security_post_id) {
+    if (!props.form.unit_id) {
         return [];
     }
 
     return props.teams.filter(
-        (item) => String(item.security_post_id) === String(props.form.security_post_id)
+        (item) => String(item.unit_id) === String(props.form.unit_id)
             && (item.is_active || String(item.value) === String(props.form.security_team_id))
     );
 });
@@ -107,10 +104,6 @@ const selectedTeam = computed(() => props.teams.find(
 
 const selectedUnitLabel = computed(
     () => props.units.find((item) => String(item.value) === String(props.form.unit_id))?.label ?? '-'
-);
-
-const selectedPostLabel = computed(
-    () => props.posts.find((item) => String(item.value) === String(props.form.security_post_id))?.label ?? '-'
 );
 
 const selectedTeamLabel = computed(
@@ -153,25 +146,6 @@ function firstShiftFor(row) {
     const day = rotationDayFor(row);
 
     return pattern?.details?.find((detail) => Number(detail.day_order) === day) ?? null;
-}
-
-function formatPeriodDate(value) {
-    if (! value) {
-        return '-';
-    }
-
-    const date = new Date(String(value) + 'T00:00:00+07:00');
-
-    if (Number.isNaN(date.getTime())) {
-        return String(value);
-    }
-
-    return date.toLocaleDateString('id-ID', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        timeZone: 'Asia/Jakarta',
-    });
 }
 
 function updateRotationDay(row, value) {
@@ -305,17 +279,6 @@ watch(() => props.form.unit_id, (value, previous) => {
         return;
     }
 
-    props.form.security_post_id = null;
-    props.form.security_team_id = null;
-    props.form.members = [];
-    copyFromId.value = '';
-});
-
-watch(() => props.form.security_post_id, (value, previous) => {
-    if (previous === undefined || String(value) === String(previous)) {
-        return;
-    }
-
     props.form.security_team_id = null;
     props.form.members = [];
     copyFromId.value = '';
@@ -347,18 +310,6 @@ watch(() => props.form.security_team_id, (value, previous) => {
                 <InputError :messages="form.errors?.unit_id" />
             </div>
 
-            <div>
-                <InputLabel value="Pos Jaga" :required="true" />
-                <TextInput v-if="hasSchedules" :model-value="selectedPostLabel" disabled />
-                <SearchSelect
-                    v-else
-                    v-model="form.security_post_id"
-                    :options="filteredPosts"
-                    placeholder="Pilih pos jaga..."
-                    search-placeholder="Cari pos..."
-                />
-                <InputError :messages="form.errors?.security_post_id" />
-            </div>
 
             <div>
                 <InputLabel value="Regu" :required="true" />
@@ -396,7 +347,7 @@ watch(() => props.form.security_team_id, (value, previous) => {
             </div>
 
             <div>
-                <InputLabel value="Nama Periode" :required="true" />
+                <InputLabel value="Nama Jadwal" :required="true" />
                 <TextInput id="name" v-model="form.name" placeholder="November 2026" disabled />
                 <InputError :messages="form.errors?.name" />
             </div>
@@ -421,8 +372,8 @@ watch(() => props.form.security_team_id, (value, previous) => {
         </div>
 
         <div v-if="hasSchedules" class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
-            Periode ini sudah memiliki {{ form.schedules_count ?? 0 }} jadwal. Hanya nama dan status periode
-            yang dapat diubah; unit, pos, regu, tanggal, dan daftar anggota periode dikunci agar jadwal tetap konsisten.
+            jadwal ini sudah memiliki {{ form.schedules_count ?? 0 }} jadwal. Hanya nama dan status jadwal
+            yang dapat diubah; unit, pos, regu, tanggal, dan daftar anggota jadwal dikunci agar jadwal tetap konsisten.
         </div>
         
 <div
@@ -430,18 +381,18 @@ watch(() => props.form.security_team_id, (value, previous) => {
     class="flex flex-col gap-3 rounded-lg border border-gray-200 bg-gray-50/70 px-4 py-3 lg:flex-row lg:items-center"
 >
     <div class="w-full">
-        <InputLabel value="Salin dari Periode Sebelumnya" />
+        <InputLabel value="Salin dari jadwal Sebelumnya" />
 
         <SearchSelect
             v-model="copyFromId"
             :options="copyOptions"
-            placeholder="Pilih periode sumber..."
+            placeholder="Pilih jadwal sumber..."
             none-label="Tidak menyalin"
-            search-placeholder="Cari periode..."
+            search-placeholder="Cari jadwal..."
         />
 
         <p class="mt-1 text-xs text-gray-500">
-            Hanya daftar anggota periode, pola, dan offset yang disalin. Jadwal tidak disalin.
+            Hanya daftar anggota jadwal, pola rotasi, dan offset yang disalin. Jadwal harian tidak disalin.
         </p>
     </div>
 
@@ -469,15 +420,15 @@ watch(() => props.form.security_team_id, (value, previous) => {
         <div class="rounded-lg border border-gray-200">
             <div class="flex flex-col gap-2 border-b border-gray-200 bg-gray-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <p class="text-sm font-semibold text-gray-800">Daftar Anggota Periode</p>
+                    <p class="text-sm font-semibold text-gray-800">Daftar Anggota jadwal</p>
                     <p class="mt-0.5 text-xs text-gray-500">
-                        {{ members.length }} anggota. Daftar anggota periode ini tetap tersimpan meskipun keanggotaan pada data regu berubah.
+                        {{ members.length }} anggota. Daftar anggota jadwal ini tetap tersimpan meskipun keanggotaan pada data regu berubah.
                     </p>
                 </div>
                 <button
                     v-if="!hasSchedules"
                     type="button"
-                    class="inline-flex items-center justify-center rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white transition hover:bg-blue-700"
+                    class="inline-flex items-center justify-center rounded-md bg-gray-600 px-3 py-1.5 text-xs text-white transition hover:bg-gray-700"
                     @click="addMember"
                 >
                     + Tambah Anggota
@@ -492,57 +443,65 @@ watch(() => props.form.security_team_id, (value, previous) => {
                 <div
                     v-for="(row, index) in members"
                     :key="index"
-                    class="grid gap-3 px-4 py-3 md:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_160px_48px] lg:items-start"
+                    class="px-4 py-3"
                 >
-                    <div>
-                        <InputLabel :value="`Anggota ${index + 1}`" />
-                        <SearchSelect
-                            v-model="row.security_id"
-                            :options="securityOptionsFor(index)"
-                            placeholder="Pilih satpam..."
-                            search-placeholder="Cari nama satpam..."
-                            :disabled="hasSchedules"
-                        />
-                        <InputError :messages="form.errors['members.' + index + '.security_id']" />
+                    <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_160px_48px] lg:items-start">
+                        <div>
+                            <InputLabel :value="`Anggota ${index + 1}`" />
+                            <SearchSelect
+                                v-model="row.security_id"
+                                :options="securityOptionsFor(index)"
+                                placeholder="Pilih satpam..."
+                                search-placeholder="Cari nama satpam..."
+                                :disabled="hasSchedules"
+                            />
+                            <InputError :messages="form.errors['members.' + index + '.security_id']" />
+                        </div>
+
+                        <div>
+                            <InputLabel value="Pola Rotasi" />
+                            <Select
+                                :model-value="row.schedule_pattern_id === null ? '' : String(row.schedule_pattern_id)"
+                                :options="patternOptions"
+                                :disabled="hasSchedules"
+                                @update:model-value="setPattern(row, $event)"
+                            />
+                            <InputError :messages="form.errors['members.' + index + '.schedule_pattern_id']" />
+                        </div>
+
+                        <div>
+                            <InputLabel value="Mulai dari Hari Rotasi" />
+                            <TextInput
+                                :model-value="rotationDayFor(row)"
+                                type="number"
+                                min="1"
+                                :max="cycleLengthFor(row) || undefined"
+                                :disabled="hasSchedules || !row.schedule_pattern_id"
+                                @update:model-value="updateRotationDay(row, $event)"
+                            />
+                            <InputError :messages="form.errors['members.' + index + '.start_offset']" />
+                        </div>
+
+                        <div class="lg:pt-6">
+                            <button
+                                v-if="!hasSchedules"
+                                type="button"
+                                class="inline-flex h-7 w-7 items-center border border-1 justify-center rounded-full text-red-500 transition hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                                aria-label="Hapus anggota"
+                                title="Hapus"
+                                @click="removeMember(index)"
+                            >
+                                <XMarkIcon class="h-4 w-4" />
+                            </button>
+                        </div>
                     </div>
 
-                    <div>
-                        <InputLabel value="Pola Rotasi" />
-                        <Select
-                            :model-value="row.schedule_pattern_id === null ? '' : String(row.schedule_pattern_id)"
-                            :options="patternOptions"
-                            :disabled="hasSchedules"
-                            @update:model-value="setPattern(row, $event)"
+                    <div class="mt-2">
+                        <RotationCyclePreview
+                            :pattern="patternFor(row)"
+                            :rotation-day="rotationDayFor(row)"
+                            :start-date="form.start_date"
                         />
-                        <InputError :messages="form.errors['members.' + index + '.schedule_pattern_id']" />
-                    </div>
-
-                    <div>
-                        <InputLabel value="Mulai dari Hari Rotasi" />
-                        <TextInput
-                            :model-value="rotationDayFor(row)"
-                            type="number"
-                            min="1"
-                            :max="cycleLengthFor(row) || undefined"
-                            :disabled="hasSchedules || !row.schedule_pattern_id"
-                            @update:model-value="updateRotationDay(row, $event)"
-                        />
-                        <InputError :messages="form.errors['members.' + index + '.start_offset']" />
-                        <p v-if="row.schedule_pattern_id && form.start_date" class="mt-1 text-xs text-gray-500">
-                            {{ formatPeriodDate(form.start_date) }} — Hari Rotasi {{ rotationDayFor(row) }} — Shift
-                            {{ firstShiftFor(row)?.shift_name ?? 'Belum tersedia' }}
-                        </p>
-                    </div>
-
-                    <div class="lg:pt-6">
-                        <button
-                            v-if="!hasSchedules"
-                            type="button"
-                            class="inline-flex items-center justify-center rounded-md px-2 py-1 text-xs text-red-600 transition hover:bg-red-50 hover:text-red-700"
-                            @click="removeMember(index)"
-                        >
-                            Hapus
-                        </button>
                     </div>
                 </div>
             </div>
@@ -553,7 +512,7 @@ watch(() => props.form.security_team_id, (value, previous) => {
         <div class="rounded-lg border border-blue-100 bg-blue-50/50">
             <div class="border-b border-blue-100 px-4 py-3">
                 <p class="text-sm font-semibold text-gray-800">Preview Daftar Anggota</p>
-                <p class="mt-0.5 text-xs text-gray-500">Anggota yang akan disimpan pada periode ini.</p>
+                <p class="mt-0.5 text-xs text-gray-500">Anggota yang akan disimpan pada jadwal ini.</p>
             </div>
             <div class="max-h-72 overflow-y-auto px-4 py-3">
                 <div v-if="preview.length === 0" class="py-4 text-center text-sm text-gray-500">
@@ -575,3 +534,4 @@ watch(() => props.form.security_team_id, (value, previous) => {
         </div>
     </div>
 </template>
+

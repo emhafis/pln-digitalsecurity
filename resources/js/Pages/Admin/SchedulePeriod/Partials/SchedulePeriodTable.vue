@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 import { CheckIcon, ChevronDownIcon } from '@heroicons/vue/24/outline';
@@ -10,7 +10,7 @@ const props = defineProps({
     meta: { type: Object, default: null },
 });
 
-defineEmits(['page-change', 'delete']);
+defineEmits(['page-change']);
 
 const openStatusId = ref(null);
 const updatingId = ref(null);
@@ -23,18 +23,30 @@ const statusOptions = [
 ];
 
 const groupedRows = computed(() => {
-    const result = [];
-    const rows = props.rows || [];
-    for (let i = 0; i < rows.length; i++) {
-        if (i > 0 && rows[i].name === rows[i - 1].name) {
-            result.push({ ...rows[i], _nameRowspan: 0 });
-        } else {
-            let span = 1;
-            for (let j = i + 1; j < rows.length && rows[j].name === rows[i].name; j++) span++;
-            result.push({ ...rows[i], _nameRowspan: span });
+    const months = new Map();
+
+    for (const row of props.rows || []) {
+        const monthKey = row.name || '-';
+        let month = months.get(monthKey);
+        if (!month) {
+            month = { key: monthKey, label: monthKey, units: new Map() };
+            months.set(monthKey, month);
         }
+
+        const unitKey = row.unit_id ?? row.unit_name ?? '-';
+        let unit = month.units.get(unitKey);
+        if (!unit) {
+            unit = { key: unitKey, label: row.unit_name || '-', rows: [] };
+            month.units.set(unitKey, unit);
+        }
+
+        unit.rows.push(row);
     }
-    return result;
+
+    return [...months.values()].map((month) => ({
+        ...month,
+        units: [...month.units.values()],
+    }));
 });
 
 const openRow = computed(() => props.rows.find((row) => row.id === openStatusId.value) || null);
@@ -111,9 +123,6 @@ onBeforeUnmount(() => {
 <template>
     <DataTable :has-rows="rows.length > 0">
         <template #head>
-            <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Nama Periode</th>
-            <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Unit</th>
-            <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Pos</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Regu</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Tanggal</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Anggota</th>
@@ -121,72 +130,64 @@ onBeforeUnmount(() => {
             <th class="px-2 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-500">Aksi</th>
         </template>
 
-        <tr
-            v-for="row in groupedRows"
-            :key="row.id"
-            class="cursor-pointer hover:bg-gray-50/60"
-            @click="goToDetail(row)"
-        >
-            <td
-                v-if="row._nameRowspan"
-                :rowspan="row._nameRowspan"
-                class="px-2 py-3.5 align-top text-sm font-medium text-gray-800"
-            >
-                {{ row.name }}
-            </td>
-            <td class="px-2 py-3.5 text-sm text-gray-600">{{ row.unit_name }}</td>
-            <td class="px-2 py-3.5 text-sm text-gray-600">{{ row.post_name }}</td>
-            <td class="px-2 py-3.5 text-sm text-gray-600">{{ row.team_name }}</td>
-            <td class="px-2 py-3.5 text-sm text-gray-600">
-                {{ row.start_date_label }} - {{ row.end_date_label }}
-            </td>
-            <td class="px-2 py-3.5 text-sm text-gray-600">{{ row.members_count }} anggota</td>
-            <td class="px-2 py-3.5" @click.stop>
-                <div class="inline-block" data-status-dropdown>
-                    <button
-                        type="button"
-                        class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-wait disabled:opacity-60"
-                        :class="statusOption(row.status).badge"
-                        :disabled="updatingId === row.id"
-                        @click="toggleStatus(row, $event)"
+        <template v-for="month in groupedRows" :key="`month-${month.key}`">
+            <tr>
+                <td
+                    :colspan="5"
+                    class="bg-gray-100 px-2 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-700"
+                >
+                    {{ month.label }}
+                </td>
+            </tr>
+
+            <template v-for="unit in month.units" :key="`unit-${month.key}-${unit.key}`">
+                <tr>
+                    <td
+                        :colspan="5"
+                        class="bg-gray-50 px-2 py-2 text-sm font-semibold text-gray-800"
                     >
-                        <span class="h-1.5 w-1.5 rounded-full" :class="statusOption(row.status).dot"></span>
-                        <span>{{ statusOption(row.status).label }}</span>
-                        <ChevronDownIcon class="h-3.5 w-3.5 opacity-70 transition-transform" :class="{ 'rotate-180': openStatusId === row.id }" />
-                    </button>
-                </div>
-            </td>
-            <td class="px-2 py-3.5 text-center">
-                <div class="flex items-center justify-center gap-1">
-                    <p v-if="row.schedules_count > 0" class="mr-1 hidden text-[11px] text-amber-600 sm:block">
-                        {{ row.schedules_count }} jadwal
-                    </p>
-                    <Link
-                        :href="`/admin/schedule-period/${row.id}/edit`"
-                        class="inline-flex items-center justify-center rounded-md px-2 py-1 text-xs text-gray-600 transition hover:bg-gray-100 hover:text-gray-900"
-                        @click.stop
-                    >
-                        Edit
-                    </Link>
-                    <button
-                        v-if="row.status !== 'completed'"
-                        type="button"
-                        class="inline-flex items-center justify-center rounded-md px-2 py-1 text-xs text-red-600 transition hover:bg-red-50 hover:text-red-700"
-                        @click.stop="$emit('delete', row)"
-                    >
-                        Hapus
-                    </button>
-                    <span
-                        v-else
-                        class="inline-flex items-center justify-center rounded-md px-2 py-1 text-xs text-gray-400"
-                        title="Periode selesai/dikunci tidak dapat dihapus"
-                        @click.stop
-                    >
-                        Terkunci
-                    </span>
-                </div>
-            </td>
-        </tr>
+                        <span class="pl-2">{{ unit.label }}</span>
+                    </td>
+                </tr>
+
+                <tr
+                    v-for="row in unit.rows"
+                    :key="row.id"
+                    class="cursor-pointer hover:bg-gray-50/60"
+                    @click="goToDetail(row)"
+                >
+                    <td class="px-2 py-3.5 text-sm text-gray-600">{{ row.team_name }}</td>
+                    <td class="px-2 py-3.5 text-sm text-gray-600">
+                        {{ row.start_date_label }} - {{ row.end_date_label }}
+                    </td>
+                    <td class="px-2 py-3.5 text-sm text-gray-600">{{ row.members_count }} anggota</td>
+                    <td class="px-2 py-3.5" @click.stop>
+                        <div class="inline-block" data-status-dropdown>
+                            <button
+                                type="button"
+                                class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-wait disabled:opacity-60"
+                                :class="statusOption(row.status).badge"
+                                :disabled="updatingId === row.id"
+                                @click="toggleStatus(row, $event)"
+                            >
+                                <span class="h-1.5 w-1.5 rounded-full" :class="statusOption(row.status).dot"></span>
+                                <span>{{ statusOption(row.status).label }}</span>
+                                <ChevronDownIcon class="h-3.5 w-3.5 opacity-70 transition-transform" :class="{ 'rotate-180': openStatusId === row.id }" />
+                            </button>
+                        </div>
+                    </td>
+                    <td class="px-2 py-3.5 text-center">
+                        <Link
+                            :href="`/admin/schedule-period/${row.id}`"
+                            class="inline-flex items-center justify-center rounded-md px-2 py-1 text-xs text-blue-600 transition hover:bg-blue-50 hover:text-blue-700"
+                            @click.stop
+                        >
+                            Detail
+                        </Link>
+                    </td>
+                </tr>
+            </template>
+        </template>
 
         <template #pagination>
             <Pagination v-if="meta" :meta="meta" @change="$emit('page-change', $event)" />

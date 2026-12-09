@@ -403,13 +403,32 @@ class AttendanceRecord extends Model
             && $now->greaterThan($this->scheduled_end_at);
     }
 
+    public function checkoutClosesAt(): ?Carbon
+    {
+        if ($this->scheduled_end_at === null) {
+            return null;
+        }
+
+        return $this->scheduled_end_at->copy()
+            ->addMinutes((int) $this->setting_checkout_close_minutes);
+    }
+
+    public function isCheckoutWindowExpired(?Carbon $now = null): bool
+    {
+        $now ??= AttendanceClock::nowUtc();
+        $closesAt = $this->checkoutClosesAt();
+
+        return $closesAt !== null && $now->greaterThan($closesAt);
+    }
+
     public function isActiveSession(?Carbon $now = null): bool
     {
         $now ??= AttendanceClock::nowUtc();
 
         return $this->isWorking()
             && $this->effectiveCheckInAt() !== null
-            && $this->effectiveCheckOutAt() === null;
+            && $this->effectiveCheckOutAt() === null
+            && ! $this->isCheckoutWindowExpired($now);
     }
 
     public function effectiveStatusLabel(?Carbon $now = null): string
@@ -425,7 +444,9 @@ class AttendanceRecord extends Model
         return ! $this->isLocked()
             && ! $this->hasRecordedActivity()
             && ! $this->hasAppliedCorrection()
-            && ! $this->hasPendingCorrection();
+            && ! $this->hasPendingCorrection()
+            && $this->schedule_id !== null
+            && $this->schedule_period_id !== null;
     }
 
     public static function statusLabel(string $status): string

@@ -106,7 +106,7 @@ function submit() {
             <PageHeader
                 title="Generate Jadwal"
                 :breadcrumb="[
-                    { label: 'Periode Jadwal', href: '/admin/schedule-period' },
+                    { label: 'Penjadwalan', href: '/admin/schedule-period' },
                     { label: 'Detail', href: `/admin/schedule-period/${props.period.id}` },
                     { label: 'Generate Jadwal' },
                 ]"
@@ -293,13 +293,14 @@ function submit() {
                 </div>
 
                 <div class="max-h-[36rem] overflow-auto rounded-md border border-gray-200">
-                    <table class="w-full min-w-[860px] text-left text-sm">
+                    <table class="w-full min-w-[1040px] text-left text-sm">
                         <thead class="sticky top-0 bg-gray-50">
                             <tr>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Tanggal</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Satpam</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Hari Pola</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Shift Baru</th>
+                                <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Pos Jaga</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Shift Lama</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Aksi</th>
                             </tr>
@@ -324,6 +325,10 @@ function submit() {
                                     <p class="text-xs text-gray-400">{{ row.shift_time ?? '' }}</p>
                                 </td>
                                 <td class="px-4 py-2.5 text-gray-600">
+                                    <p>{{ row.post_name ?? row.existing_post_name ?? '-' }}</p>
+                                    <p v-if="row.existing_post_name && row.post_name && row.existing_post_name !== row.post_name" class="text-xs text-gray-400">Sebelumnya: {{ row.existing_post_name }}</p>
+                                </td>
+                                <td class="px-4 py-2.5 text-gray-600">
                                     <p>{{ row.existing_shift_name ?? '-' }}</p>
                                     <p class="text-xs text-gray-400">
                                         {{ row.existing_shift_time ?? '' }}
@@ -339,7 +344,7 @@ function submit() {
                                 </td>
                             </tr>
                             <tr v-if="preview.rows.length === 0">
-                                <td colspan="6" class="px-4 py-8 text-center text-sm text-gray-500">
+                                <td colspan="7" class="px-4 py-8 text-center text-sm text-gray-500">
                                     Preview belum tersedia. Periksa konfigurasi anggota dan pola rotasi.
                                 </td>
                             </tr>
@@ -351,4 +356,5 @@ function submit() {
         </div>
     </AdminLayout>
 </template>
+
 

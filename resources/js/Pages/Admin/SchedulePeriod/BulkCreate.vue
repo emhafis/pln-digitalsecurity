@@ -1,6 +1,6 @@
 ﻿<script setup>
 import { computed, ref, watch } from 'vue';
-import { Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Link, router, useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import PageHeader from '@/Components/Admin/PageHeader.vue';
 import Card from '@/Components/Admin/Card.vue';
@@ -11,18 +11,15 @@ import InputError from '@/Components/Admin/InputError.vue';
 import TextInput from '@/Components/Admin/TextInput.vue';
 import SearchSelect from '@/Components/Admin/SearchSelect.vue';
 import Select from '@/Components/Admin/Select.vue';
+import RotationCyclePreview from './Partials/RotationCyclePreview.vue';
 
 const props = defineProps({
     units: { type: Array, default: () => [] },
-    posts: { type: Array, default: () => [] },
     teams: { type: Array, default: () => [] },
     patterns: { type: Array, default: () => [] },
     filters: { type: Object, default: () => ({}) },
     today: { type: String, default: '' },
 });
-
-const page = usePage();
-const flash = computed(() => page.props.flash || {});
 
 const statusOptions = [
     { value: 'draft', label: 'Draft' },
@@ -36,7 +33,6 @@ const initialYear = Number(initialDate.slice(0, 4)) || 2000;
 
 const form = useForm({
     unit_id: props.filters.unit_id || (props.units.length === 1 ? props.units[0].value : null),
-    security_post_id: props.filters.security_post_id || null,
     month: initialMonth,
     year: initialYear,
     name: '',
@@ -88,10 +84,8 @@ watch([() => form.month, () => form.year], syncPeriodDates, { immediate: true })
 const selectedTeamIds = ref([]);
 const expandedTeams = ref([]);
 const lastLoadedUnit = ref(props.filters.unit_id ?? '');
-const lastLoadedPost = ref(props.filters.security_post_id ?? '');
 const lastLoadedDate = ref(props.filters.start_date ?? '');
 
-const filteredPosts = computed(() => props.posts);
 const filteredPatterns = computed(() => props.patterns);
 
 const selectedTeams = computed(() =>
@@ -99,13 +93,6 @@ const selectedTeams = computed(() =>
 );
 
 const selectedCount = computed(() => selectedTeamIds.value.length);
-
-function postOptions() {
-    return (props.posts || []).map((post) => ({
-        value: String(post.value),
-        label: post.label,
-    }));
-}
 
 function teamOptions() {
     return (props.teams || []).map((team) => ({
@@ -130,13 +117,6 @@ function patternById(id) {
 
 function cycleLengthFor(patternId) {
     return Number(patternById(patternId)?.cycle_length || 0);
-}
-
-function firstShiftName(patternId, rotationDay) {
-    const pattern = patternById(patternId);
-    if (!pattern) return '-';
-    const detail = (pattern.details || []).find((item) => Number(item.day_order) === Number(rotationDay));
-    return detail?.shift_name || 'Belum tersedia';
 }
 
 function isActiveMembership(membership, date) {
@@ -236,7 +216,6 @@ function updateRotationDay(member, value) {
 function submit() {
     form.transform((data) => ({
         unit_id: data.unit_id ? Number(data.unit_id) : null,
-        security_post_id: data.security_post_id ? Number(data.security_post_id) : null,
         name: data.name,
         start_date: data.start_date,
         end_date: data.end_date,
@@ -256,16 +235,13 @@ function submit() {
 
 function reloadDependent() {
     const unitId = form.unit_id || '';
-    const postId = form.security_post_id || '';
     const date = form.start_date || '';
-    if (String(unitId) === String(lastLoadedUnit.value) && String(postId) === String(lastLoadedPost.value) && String(date) === String(lastLoadedDate.value)) {
+    if (String(unitId) === String(lastLoadedUnit.value) && String(date) === String(lastLoadedDate.value)) {
         return;
     }
     lastLoadedUnit.value = unitId;
-    lastLoadedPost.value = postId;
     lastLoadedDate.value = date;
 
-    // Reset selections when dependent filters change
     selectedTeamIds.value = [];
     form.teams = [];
     expandedTeams.value = [];
@@ -275,21 +251,12 @@ function reloadDependent() {
     }
 
     const query = { unit_id: unitId };
-    if (postId) query.security_post_id = postId;
     if (date) query.start_date = date;
 
     window.location.assign(`/admin/schedule-period/bulk-create?${new URLSearchParams(query).toString()}`);
 }
 
 watch(() => form.unit_id, () => {
-    form.security_post_id = null;
-    selectedTeamIds.value = [];
-    form.teams = [];
-    expandedTeams.value = [];
-    reloadDependent();
-});
-
-watch(() => form.security_post_id, () => {
     selectedTeamIds.value = [];
     form.teams = [];
     expandedTeams.value = [];
@@ -315,44 +282,15 @@ watch(selectedTeams, (teams) => {
     <AdminLayout title="Atur Jadwal per Pos">
         <div class="space-y-6">
             <PageHeader
-                title="Atur Jadwal per Pos"
-                description="Buat periode jadwal untuk beberapa regu pada satu pos jaga sekaligus."
+                title="Buat Jadwal Massal"
+                description="Buat jadwal untuk beberapa regu pada satu unit sekaligus."
                 :breadcrumb="[
-                    { label: 'Periode Jadwal', href: '/admin/schedule-period' },
-                    { label: 'Atur Jadwal per Pos' },
+                    { label: 'Penjadwalan', href: '/admin/schedule-period' },
+                    { label: 'Buat Jadwal Massal' },
                 ]"
             />
 
             <FlashMessage />
-
-            <div v-if="flash.bulk_created" class="rounded-lg border border-green-200 bg-green-50 p-4">
-                <h3 class="text-sm font-semibold text-green-800">
-                    {{ flash.bulk_created.length }} periode jadwal berhasil dibuat
-                </h3>
-                <ul class="mt-3 space-y-2">
-                    <li
-                        v-for="period in flash.bulk_created"
-                        :key="period.id"
-                        class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-green-100 bg-white px-3 py-2"
-                    >
-                        <div class="text-xs text-gray-700">
-                            <span class="font-semibold">{{ period.team_name }}</span>
-                            <span class="mx-1">Â·</span>
-                            <span>{{ period.name }}</span>
-                            <span class="mx-1">Â·</span>
-                            <span>{{ period.start_date }} s/d {{ period.end_date }}</span>
-                            <span class="mx-1">Â·</span>
-                            <span>{{ period.status_label }}</span>
-                        </div>
-                        <Link
-                            :href="period.show_url"
-                            class="text-xs font-medium text-blue-600 hover:text-blue-800"
-                        >
-                            Lihat detail
-                        </Link>
-                    </li>
-                </ul>
-            </div>
 
               <Card>
                 <form @submit.prevent="submit">
@@ -372,18 +310,13 @@ watch(selectedTeams, (teams) => {
                             />
                             <InputError :messages="form.errors?.unit_id" />
                         </div>
-
                         <div>
-                            <InputLabel value="Pos Jaga" :required="true" />
-                            <SearchSelect
-                                v-model="form.security_post_id"
-                                :options="postOptions()"
-                                placeholder="Pilih pos jaga..."
-                                search-placeholder="Cari pos..."
-                                :disabled="!form.unit_id"
-                            />
-                            <InputError :messages="form.errors?.security_post_id" />
+                            <InputLabel value="Status Awal" :required="true" />
+                            <Select v-model="form.status" :options="statusOptions" />
+                            <InputError :messages="form.errors?.status" />
                         </div>
+
+
                     </div>
 
                     <div class="grid gap-4 sm:grid-cols-2">
@@ -397,20 +330,15 @@ watch(selectedTeams, (teams) => {
                             <TextInput v-model.number="form.year" type="number" min="2000" max="2100" />
                             <InputError :messages="form.errors?.year" />
                         </div>
-                        <div>
-                            <InputLabel value="Status Awal" :required="true" />
-                            <Select v-model="form.status" :options="statusOptions" />
-                            <InputError :messages="form.errors?.status" />
-                        </div>
                     </div>
                     <div class="rounded-md border border-blue-100 bg-blue-50/50 px-4 py-3 text-xs text-blue-800">
                         Ringkasan periode: {{ form.name }} ({{ form.start_date }} s/d {{ form.end_date }})
                     </div>
 
-                    <div v-if="form.unit_id && form.security_post_id" class="space-y-3">
+                    <div v-if="form.unit_id" class="space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <h3 class="text-sm font-semibold text-gray-800">
-                                Regu Aktif pada Pos Jaga ({{ props.teams.length }})
+                                Regu Aktif pada Unit ({{ props.teams.length }})
                             </h3>
                             <div class="flex items-center gap-3 text-xs">
                                 <span class="text-gray-500">
@@ -426,7 +354,7 @@ watch(selectedTeams, (teams) => {
                         </div>
 
                         <div v-if="props.teams.length === 0" class="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-500">
-                            Tidak ada regu aktif pada pos jaga ini.
+                            Tidak ada regu aktif pada unit ini.
                         </div>
 
                         <div class="space-y-2">
@@ -471,41 +399,43 @@ watch(selectedTeams, (teams) => {
                                 <div
                                     v-for="(member, memberIndex) in (teamState(team.value)?.members || [])"
                                     :key="member.security_id + '-' + memberIndex"
-                                    class="grid gap-3 rounded-md border border-gray-100 p-3 sm:grid-cols-4"
+                                    class="rounded-md border border-gray-100 p-3"
                                 >
-                                    <div class="sm:col-span-1">
-                                        <InputLabel value="Anggota" />
-                                        <TextInput :model-value="member.full_name" disabled />
+                                    <div class="grid gap-3 sm:grid-cols-3">
+                                        <div class="sm:col-span-1">
+                                            <InputLabel value="Anggota" />
+                                            <TextInput :model-value="member.full_name" disabled />
+                                        </div>
+
+                                        <div>
+                                            <InputLabel value="Pola Rotasi" />
+                                            <Select
+                                                v-model="member.schedule_pattern_id"
+                                                :options="patternOptions()"
+                                                @update:model-value="(value) => setPattern(member, value)"
+                                            />
+                                            <InputError :messages="form.errors?.[`teams.${selectedTeams.findIndex(t => Number(t.value) === Number(team.value))}.members.${memberIndex}.schedule_pattern_id`]" />
+                                        </div>
+
+                                        <div>
+                                            <InputLabel value="Hari Rotasi Awal" />
+                                            <TextInput
+                                                v-model.number="member.rotation_day"
+                                                type="number"
+                                                min="1"
+                                                :max="cycleLengthFor(member.schedule_pattern_id) || undefined"
+                                                :disabled="!member.schedule_pattern_id"
+                                                @update:model-value="(value) => updateRotationDay(member, value)"
+                                            />
+                                            <InputError :messages="form.errors?.[`teams.${selectedTeams.findIndex(t => Number(t.value) === Number(team.value))}.members.${memberIndex}.start_offset`]" />
+                                        </div>
                                     </div>
 
-                                    <div>
-                                        <InputLabel value="Pola Rotasi" />
-                                        <Select
-                                            v-model="member.schedule_pattern_id"
-                                            :options="patternOptions()"
-                                            @update:model-value="(value) => setPattern(member, value)"
-                                        />
-                                        <InputError :messages="form.errors?.[`teams.${selectedTeams.findIndex(t => Number(t.value) === Number(team.value))}.members.${memberIndex}.schedule_pattern_id`]" />
-                                    </div>
-
-                                    <div>
-                                        <InputLabel value="Hari Rotasi Awal" />
-                                        <TextInput
-                                            v-model.number="member.rotation_day"
-                                            type="number"
-                                            min="1"
-                                            :max="cycleLengthFor(member.schedule_pattern_id) || undefined"
-                                            :disabled="!member.schedule_pattern_id"
-                                            @update:model-value="(value) => updateRotationDay(member, value)"
-                                        />
-                                        <InputError :messages="form.errors?.[`teams.${selectedTeams.findIndex(t => Number(t.value) === Number(team.value))}.members.${memberIndex}.start_offset`]" />
-                                    </div>
-
-                                    <div>
-                                        <InputLabel value="Preview Shift Pertama" />
-                                        <TextInput
-                                            :model-value="member.schedule_pattern_id ? firstShiftName(member.schedule_pattern_id, member.rotation_day) : '-'"
-                                            disabled
+                                    <div class="mt-2">
+                                        <RotationCyclePreview
+                                            :pattern="patternById(member.schedule_pattern_id)"
+                                            :rotation-day="member.rotation_day"
+                                            :start-date="form.start_date"
                                         />
                                     </div>
                                 </div>
@@ -523,16 +453,22 @@ watch(selectedTeams, (teams) => {
                     <InputError :messages="form.errors?.teams" />
                     <InputError :messages="form.errors?.start_date" v-if="form.errors?.start_date && selectedTeams.length > 0" />
 
-                    <div class="flex justify-end gap-2 border-t border-gray-100 pt-4">
-                        <Link
-                            href="/admin/schedule-period"
-                            class="inline-flex items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs text-gray-700 transition hover:bg-gray-50"
-                        >
-                            Batal
-                        </Link>
-                        <Button :disabled="form.processing || selectedTeams.length === 0" type="submit">
-                            {{ form.processing ? 'Menyimpan...' : 'Simpan' }}
-                        </Button>
+                    <div class="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                        <p class="text-xs text-gray-500">
+                            Jadwal belum disimpan. Periode dibuat sebagai draft dan Anda dapat memeriksa serta
+                            mengoreksi preview sebelum menekan "Buat Jadwal".
+                        </p>
+                        <div class="flex justify-end gap-2">
+                            <Link
+                                href="/admin/schedule-period"
+                                class="inline-flex items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs text-gray-700 transition hover:bg-gray-50"
+                            >
+                                Batal
+                            </Link>
+                            <Button :disabled="form.processing || selectedTeams.length === 0" type="submit">
+                                {{ form.processing ? 'Memproses...' : 'Lanjutkan ke Preview' }}
+                            </Button>
+                        </div>
                     </div>
                 </div>
                 </form>
@@ -540,4 +476,5 @@ watch(selectedTeams, (teams) => {
         </div>
     </AdminLayout>
 </template>
+
 

@@ -21,14 +21,21 @@ class SchedulePeriod extends Model
 
     public const STATUS_COMPLETED = 'completed';
 
+    public const METHOD_ROTATION = 'rotation';
+
+    public const METHOD_MANUAL = 'manual';
+
     protected $fillable = [
         'unit_id',
         'security_post_id',
         'security_team_id',
+        'security_team_name',
+        'security_team_code',
         'name',
         'start_date',
         'end_date',
         'status',
+        'method',
         'created_by',
     ];
 
@@ -36,6 +43,11 @@ class SchedulePeriod extends Model
         'start_date' => 'date',
         'end_date' => 'date',
         'status' => 'string',
+        'method' => 'string',
+    ];
+
+    protected $attributes = [
+        'method' => self::METHOD_ROTATION,
     ];
 
     public function unit(): BelongsTo
@@ -86,11 +98,81 @@ class SchedulePeriod extends Model
 
     public function hasOverlap(): bool
     {
+        if ($this->security_team_id === null) {
+            return false;
+        }
+
         return static::query()
             ->where('security_team_id', $this->security_team_id)
             ->when($this->exists, fn (Builder $query) => $query->whereKeyNot($this->getKey()))
             ->overlapping($this->start_date, $this->end_date)
             ->exists();
+    }
+
+    /**
+     * Calendar month keys (YYYY-MM) touched by an inclusive date range.
+     *
+     * @return list<string>
+     */
+    public static function monthKeysForRange(Carbon|string $startDate, Carbon|string $endDate): array
+    {
+        $start = Carbon::parse($startDate)->startOfMonth();
+        $end = Carbon::parse($endDate)->startOfMonth();
+
+        if ($start->gt($end)) {
+            return [];
+        }
+
+        $keys = [];
+        $cursor = $start->copy();
+
+        while ($cursor->lte($end)) {
+            $keys[] = $cursor->format('Y-m');
+            $cursor->addMonthNoOverflow();
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Determine whether a team already has a period in any calendar month
+     * touched by the supplied inclusive date range.
+     */
+    public static function hasPeriodInMonthRange(
+        int $teamId,
+        Carbon|string $startDate,
+        Carbon|string $endDate,
+        ?int $ignoreId = null
+    ): bool {
+        $candidateMonths = static::monthKeysForRange($startDate, $endDate);
+
+        if ($candidateMonths === []) {
+            return false;
+        }
+
+        $periods = static::query()
+            ->where('security_team_id', $teamId)
+            ->when($ignoreId !== null, fn (Builder $query) => $query->whereKeyNot($ignoreId))
+            ->get(['id', 'start_date', 'end_date']);
+
+        foreach ($periods as $period) {
+            if ($period->start_date === null || $period->end_date === null) {
+                continue;
+            }
+
+            $existingMonths = static::monthKeysForRange($period->start_date, $period->end_date);
+
+            if (array_intersect($candidateMonths, $existingMonths) !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function isManual(): bool
+    {
+        return ($this->method ?? self::METHOD_ROTATION) === self::METHOD_MANUAL;
     }
 
     /**
@@ -106,7 +188,7 @@ class SchedulePeriod extends Model
             ]);
         }
 
-        if ((int) $source->security_team_id !== (int) $this->security_team_id) {
+        if ($this->security_team_id === null || $source->security_team_id === null || (int) $source->security_team_id !== (int) $this->security_team_id) {
             throw ValidationException::withMessages([
                 'schedule_period_id' => 'Snapshot hanya dapat disalin dari periode regu yang sama.',
             ]);
@@ -141,7 +223,7 @@ class SchedulePeriod extends Model
         ?SchedulePattern $pattern = null,
         int $startOffset = 0
     ): SchedulePeriodMember {
-        if (! $this->securityTeam->acceptsSecurity($security)) {
+        if ($this->securityTeam !== null && ! $this->securityTeam->acceptsSecurity($security)) {
             throw ValidationException::withMessages([
                 'security_id' => 'Unit satpam tidak sesuai dengan unit pos jaga regu.',
             ]);
@@ -175,45 +257,52 @@ class SchedulePeriod extends Model
                 ]);
             }
 
-            $postUnitId = SecurityPost::query()
-                ->whereKey($period->security_post_id)
-                ->value('unit_id');
+            // Legacy periods may still have security_post_id; keep it consistent when present.
+            if ($period->security_post_id !== null) {
+                $postUnitId = SecurityPost::query()
+                    ->whereKey($period->security_post_id)
+                    ->value('unit_id');
 
-            if ($postUnitId === null || (int) $postUnitId !== (int) $period->unit_id) {
-                throw ValidationException::withMessages([
-                    'security_post_id' => 'Post jaga harus berada pada unit yang sama dengan periode.',
-                ]);
+                if ($postUnitId === null || (int) $postUnitId !== (int) $period->unit_id) {
+                    throw ValidationException::withMessages([
+                        'security_post_id' => 'Pos jaga harus berada pada unit yang sama dengan periode.',
+                    ]);
+                }
             }
 
-            $teamPostId = SecurityTeam::query()
-                ->whereKey($period->security_team_id)
-                ->value('security_post_id');
+            if ($period->security_team_id !== null) {
+                $teamUnitId = SecurityTeam::query()
+                    ->whereKey($period->security_team_id)
+                    ->value('unit_id');
 
-            if ($teamPostId === null || (int) $teamPostId !== (int) $period->security_post_id) {
-                throw ValidationException::withMessages([
-                    'security_team_id' => 'Regu harus berada pada pos jaga yang sama dengan periode.',
-                ]);
-            }
-
-            $teamPostUnitId = SecurityTeam::query()
-                ->join(
-                    'security_posts',
-                    'security_teams.security_post_id',
-                    '=',
-                    'security_posts.id'
-                )
-                ->where('security_teams.id', $period->security_team_id)
-                ->value('security_posts.unit_id');
-
-            if ($teamPostUnitId === null || (int) $teamPostUnitId !== (int) $period->unit_id) {
-                throw ValidationException::withMessages([
-                    'security_team_id' => 'Regu harus berada pada unit yang sama dengan periode.',
-                ]);
+                if ($teamUnitId === null || (int) $teamUnitId !== (int) $period->unit_id) {
+                    throw ValidationException::withMessages([
+                        'security_team_id' => 'Regu harus berada pada unit yang sama dengan periode.',
+                    ]);
+                }
             }
 
             if ($period->hasOverlap()) {
                 throw ValidationException::withMessages([
                     'start_date' => 'Periode jadwal untuk regu ini sudah ada pada rentang tanggal tersebut.',
+                ]);
+            }
+
+            $affectsMonthRange = ! $period->exists
+                || $period->isDirty(['security_team_id', 'start_date', 'end_date']);
+
+            if (
+                $affectsMonthRange
+                && $period->security_team_id !== null
+                && static::hasPeriodInMonthRange(
+                    (int) $period->security_team_id,
+                    $period->start_date,
+                    $period->end_date,
+                    $period->exists ? (int) $period->getKey() : null
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'start_date' => 'Regu ini sudah memiliki periode jadwal pada salah satu bulan dalam rentang tanggal tersebut.',
                 ]);
             }
         });

@@ -6,7 +6,23 @@ defineProps({
     rows: { type: Array, default: () => [] },
 });
 
-defineEmits(['select']);
+defineEmits(['select', 'adjust']);
+
+function localToday() {
+    const now = new Date();
+
+    return [
+        now.getFullYear(),
+        String(now.getMonth() + 1).padStart(2, '0'),
+        String(now.getDate()).padStart(2, '0'),
+    ].join('-');
+}
+
+const today = localToday();
+
+function isAdjustDisabled(row) {
+    return !row.date || row.date <= today;
+}
 </script>
 
 <template>
@@ -62,14 +78,15 @@ defineEmits(['select']);
                     >
                         Detail
                     </button>
-                    <a
+                    <button
                         v-if="row.can_edit"
-                        :href="`/admin/schedule-period/${row.period_id}`"
-                        class="rounded-md px-2 py-1 text-xs text-blue-600 transition hover:bg-blue-50"
-                        @click.stop
+                        type="button"
+                        class="rounded-md px-2 py-1 text-xs text-blue-600 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:bg-transparent disabled:text-gray-400 disabled:hover:bg-transparent disabled:hover:text-gray-400"
+                        :disabled="isAdjustDisabled(row)"
+                        @click.stop="$emit('adjust', row)"
                     >
                         Sesuaikan
-                    </a>
+                    </button>
                     <span v-else class="px-1 text-[10px] text-gray-400">Terkunci</span>
                 </div>
             </td>

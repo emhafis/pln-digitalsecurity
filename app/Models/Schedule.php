@@ -16,11 +16,14 @@ class Schedule extends Model
 
     public const SOURCE_ADJUSTMENT = 'adjustment';
 
+    public const SOURCE_MANUAL = 'manual';
+
     protected $fillable = [
         'schedule_period_id',
         'schedule_period_member_id',
         'security_id',
         'shift_id',
+        'security_post_id',
         'schedule_pattern_id',
         'pattern_day_order',
         'date',
@@ -54,6 +57,11 @@ class Schedule extends Model
     public function shift(): BelongsTo
     {
         return $this->belongsTo(Shift::class, 'shift_id');
+    }
+
+    public function securityPost(): BelongsTo
+    {
+        return $this->belongsTo(SecurityPost::class, 'security_post_id');
     }
 
     public function schedulePattern(): BelongsTo
@@ -95,6 +103,18 @@ class Schedule extends Model
                 if ($shiftUnitId !== null && (int) $shiftUnitId !== (int) $periodUnitId) {
                     throw ValidationException::withMessages([
                         'shift_id' => 'Shift harus berada pada unit yang sama dengan periode jadwal.',
+                    ]);
+                }
+            }
+
+            if ($schedule->security_post_id !== null) {
+                $postUnitId = SecurityPost::query()
+                    ->whereKey($schedule->security_post_id)
+                    ->value('unit_id');
+
+                if ($postUnitId !== null && (int) $postUnitId !== (int) $periodUnitId) {
+                    throw ValidationException::withMessages([
+                        'security_post_id' => 'Pos jaga harus berada pada unit yang sama dengan periode jadwal.',
                     ]);
                 }
             }

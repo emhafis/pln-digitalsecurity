@@ -31,6 +31,7 @@ const preview = ref(null); // { point, qr_code }
 const previewLoading = ref(false);
 const submitting = ref(false);
 const starting = ref(false);
+const completing = ref(false);
 const feedback = ref({ type: '', message: '' });
 const condition = ref('safe');
 const incidentDescription = ref('');
@@ -39,11 +40,12 @@ const cameraRef = ref(null);
 const submitToken = ref(null);
 
 const isActive = computed(() => sessionState.value.status === 'active');
-const canScan = computed(() => isActive.value && !preview.value && !previewLoading.value && !submitting.value);
+const canScan = computed(() => isActive.value && !preview.value && !previewLoading.value && !submitting.value && !completing.value);
 const requiredPoints = computed(() => Number(sessionState.value.required_points || 0));
 const fulfilledPoints = computed(() => Number(sessionState.value.fulfilled_points ?? sessionState.value.scanned_points ?? 0));
 const totalScans = computed(() => Number(sessionState.value.total_scans || 0));
 const progress = computed(() => (requiredPoints.value > 0 ? Math.round((fulfilledPoints.value / requiredPoints.value) * 100) : 0));
+const canComplete = computed(() => isActive.value && requiredPoints.value > 0 && fulfilledPoints.value >= requiredPoints.value && !submitting.value && !previewLoading.value && !completing.value);
 
 function setFeedback(type, message) {
     feedback.value = { type, message };
@@ -87,6 +89,28 @@ async function startSession() {
         setFeedback('error', extractError(err, 'Gagal memulai sesi patroli.'));
     } finally {
         starting.value = false;
+    }
+}
+
+async function completeSession() {
+    if (!canComplete.value) return;
+    if (!window.confirm('Selesaikan sesi patroli ini? Setelah diselesaikan, scan tidak dapat ditambahkan lagi.')) return;
+    completing.value = true;
+    scanPaused.value = true;
+    setFeedback('', '');
+    try {
+        const { data } = await window.axios.post(props.routes.complete, {}, {
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        applySessionFromResponse(data);
+        scannerEnabled.value = false;
+        scanPaused.value = true;
+        setFeedback('success', data?.message || 'Sesi patroli selesai.');
+    } catch (err) {
+        setFeedback('error', extractError(err, 'Gagal menyelesaikan sesi patroli.'));
+        if (sessionState.value.status === 'active') scanPaused.value = false;
+    } finally {
+        completing.value = false;
     }
 }
 
@@ -215,20 +239,16 @@ async function submitInspection() {
         });
 
         applySessionFromResponse(data);
-        const successMsg = data?.message || 'Hasil pemeriksaan berhasil disimpan.';
+        const distance = data?.scan?.distance_label ? ` (${data.scan.distance_label})` : '';
+        const successMsg = (data?.message || 'Hasil pemeriksaan berhasil disimpan.') + distance;
 
         // submit berhasil / idempoten -> token lama tidak dipakai lagi; reset untuk scan baru (sengaja)
         submitToken.value = null;
         resetConfirmation({ keepFeedback: true });
         setFeedback('success', successMsg);
 
-        if (data?.completed || sessionState.value.status === 'completed') {
-            scannerEnabled.value = false;
-            scanPaused.value = true;
-        } else {
-            scannerEnabled.value = true;
-            scanPaused.value = false;
-        }
+        scannerEnabled.value = sessionState.value.status === 'active';
+        scanPaused.value = sessionState.value.status !== 'active';
     } catch (err) {
         // token tetap sama agar retry/double-click request sama tidak membuat scan ganda
         setFeedback('error', extractError(err, 'Gagal mengirim hasil pemeriksaan. Tidak ada data yang disimpan.'));
@@ -344,9 +364,14 @@ onBeforeUnmount(() => {
                         </div>
                     </section>
 
-                    <button v-if="sessionState.status === 'completed'" type="button" class="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white" @click="goBack">
-                        <QrCodeIcon class="h-5 w-5" /> Kembali ke Detail Sesi
-                    </button>
+                    <section v-if="!preview" class="rounded-xl border border-[#E8E8EC] bg-white p-4 space-y-2">
+                        <p class="text-sm font-medium text-[#263746]">Selesaikan sesi patroli</p>
+                        <p class="text-xs text-[#9299A2]">Tombol ini tersedia setelah seluruh titik wajib terpenuhi. Sesi tidak ditutup otomatis; Anda masih bisa menambah scan selama sesi aktif.</p>
+                        <button type="button" class="flex w-full items-center justify-center rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50" :disabled="!canComplete" @click="completeSession">
+                            {{ completing ? 'Menyelesaikan...' : 'Selesaikan Sesi Patroli' }}
+                        </button>
+                        <p v-if="requiredPoints > 0 && fulfilledPoints < requiredPoints" class="text-xs text-amber-700">Sesi baru bisa diselesaikan setelah semua titik wajib terpenuhi ({{ fulfilledPoints }}/{{ requiredPoints }}).</p>
+                    </section>
                 </template>
 
                 <section v-if="sessionState.status === 'completed'" class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
@@ -354,7 +379,7 @@ onBeforeUnmount(() => {
                         <CheckCircleIcon class="h-6 w-6" />
                         <p class="text-sm font-semibold">Sesi patroli selesai</p>
                     </div>
-                    <p class="mt-1 text-xs text-emerald-700">Seluruh titik wajib unik telah memiliki minimal satu scan berhasil.</p>
+                    <p class="mt-1 text-xs text-emerald-700">Sesi telah diselesaikan. Seluruh titik wajib terpenuhi ({{ fulfilledPoints }}/{{ requiredPoints }}). Total aktivitas scan: {{ totalScans }}.</p>
                 </section>
 
                 <section v-if="['incomplete','not_started'].includes(sessionState.status)" class="rounded-xl border border-[#E8E8EC] bg-white p-4">

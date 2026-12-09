@@ -21,10 +21,13 @@ use App\Models\SecurityTeam;
 use App\Models\Shift;
 use App\Models\Unit;
 use App\Services\ScheduleGenerationService;
+use App\Services\SchedulePreviewService;
 use App\Support\AttendanceClock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -129,7 +132,6 @@ class SchedulePeriodController extends Controller
             'start_date' => $startDate ?? '',
             'end_date' => $endDate ?? '',
             'units' => $this->units($scope),
-            'posts' => $this->posts($scope),
             'teams' => $this->teamOptions($scope),
             'unit_id' => $filterUnitId ?? '',
             'security_post_id' => $filterPostId ?? '',
@@ -169,7 +171,7 @@ class SchedulePeriodController extends Controller
         $this->normalizeInput($request);
         $validated = $this->validatePeriod($request, $scope);
 
-        $team = SecurityTeam::with('securityPost.unit')->findOrFail($validated['security_team_id']);
+        $team = SecurityTeam::query()->findOrFail($validated['security_team_id']);
 
         if (! $team->is_active) {
             throw ValidationException::withMessages([
@@ -181,8 +183,8 @@ class SchedulePeriodController extends Controller
 
         $this->assertNoPeriodForTeamMonth(
             (int) $team->id,
-            (int) ($validated['year'] ?? Carbon::parse($validated['start_date'])->year),
-            (int) ($validated['month'] ?? Carbon::parse($validated['start_date'])->month)
+            $validated['start_date'],
+            $validated['end_date']
         );
 
         $this->assertNoOverlap(
@@ -194,9 +196,13 @@ class SchedulePeriodController extends Controller
         $source = $this->copySource($request, $team, $scope);
         $members = $this->resolveMembers($request, $source, $team, (int) $validated['unit_id'], $validated['start_date']);
 
-        $period = DB::transaction(function () use ($request, $validated, $members) {
+        $period = DB::transaction(function () use ($request, $validated, $members, $team) {
             $period = SchedulePeriod::create([
                 ...Arr::except($validated, ['members', 'copy_from_period_id']),
+                'status' => SchedulePeriod::STATUS_DRAFT,
+                'method' => SchedulePeriod::METHOD_ROTATION,
+                'security_team_name' => $team->name,
+                'security_team_code' => $team->code,
                 'created_by' => $request->user()->id,
             ]);
 
@@ -210,7 +216,7 @@ class SchedulePeriodController extends Controller
         app(\App\Services\ActivityLogService::class)->log([
             'action' => 'created',
             'module' => 'Periode Jadwal',
-            'description' => 'Membuat periode jadwal: '.$period->name,
+            'description' => 'Membuat draft periode jadwal: '.$period->name,
             'subject' => $period,
             'unit_id' => $period->unit_id,
             'new_values' => [
@@ -224,9 +230,13 @@ class SchedulePeriodController extends Controller
             ],
         ]);
 
-        return redirect()
-            ->route('admin.schedule-period.show', $period->id)
-            ->with('success', 'Periode jadwal berhasil ditambahkan.');
+        $preview = app(SchedulePreviewService::class)->make(
+            [$period],
+            [(int) $period->id => $validated['status']],
+            (int) $request->user()->id
+        );
+
+        return redirect()->route('admin.schedule-period.preview', $preview['token']);
     }
 
     /**
@@ -243,42 +253,25 @@ class SchedulePeriodController extends Controller
         $selectedUnitId = $this->resolveSelectedUnitId($request, $scope);
 
         $units = $this->units($scope);
-        $posts = [];
         $teams = [];
         $patterns = [];
 
         if ($selectedUnitId !== null) {
-            $posts = array_values(array_filter(
-                $this->posts($scope),
-                fn ($post) => (int) $post['unit_id'] === $selectedUnitId
-            ));
-
             $patterns = $this->patterns([$selectedUnitId]);
-
-            $selectedPostId = $this->resolveSelectedPostId($request, $posts);
-
-            if ($selectedPostId !== null) {
-                $teams = array_values(array_filter(
-                    $this->teamOptions($scope),
-                    fn ($team) => (int) $team['security_post_id'] === $selectedPostId
-                        && (bool) $team['is_active'] === true
-                ));
-            } else {
-                $selectedPostId = null;
-            }
-        } else {
-            $selectedPostId = null;
+            $teams = array_values(array_filter(
+                $this->teamOptions($scope),
+                fn ($team) => (int) $team['unit_id'] === $selectedUnitId
+                    && (bool) $team['is_active'] === true
+            ));
         }
 
         return Inertia::render('Admin/SchedulePeriod/BulkCreate', [
             'units' => $units,
-            'posts' => $posts,
             'teams' => $teams,
             'patterns' => $patterns,
             'today' => AttendanceClock::todayWib(),
             'filters' => [
                 'unit_id' => $selectedUnitId ?? '',
-                'security_post_id' => $selectedPostId ?? '',
                 'start_date' => $this->queryDate($request, 'start_date') ?? $request->query('start_date', ''),
             ],
         ]);
@@ -299,8 +292,9 @@ class SchedulePeriodController extends Controller
 
         $validated = $request->validate([
             'unit_id' => array_merge($this->unitIdRules($scope), ['required']),
+            // Legacy field (optional). Bulk creation is now by teams in a unit.
             'security_post_id' => [
-                'required',
+                'nullable',
                 'integer',
                 Rule::exists('security_posts', 'id')->where(
                     fn ($query) => $query->where('unit_id', (int) $request->input('unit_id'))
@@ -321,16 +315,17 @@ class SchedulePeriodController extends Controller
             'teams.*.members.*.rotation_day' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $post = SecurityPost::query()->findOrFail((int) $validated['security_post_id']);
-
-        if ($scope !== null && ! in_array((int) $post->unit_id, $scope, true)) {
-            abort(403);
-        }
-
-        if ((int) $post->unit_id !== (int) $validated['unit_id']) {
-            throw ValidationException::withMessages([
-                'security_post_id' => 'Pos jaga harus berada pada unit yang sama dengan periode.',
-            ]);
+        $post = null;
+        if (! empty($validated['security_post_id'])) {
+            $post = SecurityPost::query()->findOrFail((int) $validated['security_post_id']);
+            if ($scope !== null && ! in_array((int) $post->unit_id, $scope, true)) {
+                abort(403);
+            }
+            if ((int) $post->unit_id !== (int) $validated['unit_id']) {
+                throw ValidationException::withMessages([
+                    'security_post_id' => 'Pos jaga harus berada pada unit yang sama dengan periode.',
+                ]);
+            }
         }
 
         $teamIds = collect($validated['teams'])
@@ -339,7 +334,6 @@ class SchedulePeriodController extends Controller
             ->values();
 
         $teams = SecurityTeam::query()
-            ->with('securityPost.unit')
             ->whereIn('id', $teamIds)
             ->get()
             ->keyBy('id');
@@ -356,9 +350,9 @@ class SchedulePeriodController extends Controller
                 ]);
             }
 
-            if ((int) $team->security_post_id !== (int) $post->id) {
+            if ((int) $team->unit_id !== (int) $validated['unit_id']) {
                 throw ValidationException::withMessages([
-                    "teams.{$index}.security_team_id" => 'Regu harus berada pada pos jaga yang dipilih.',
+                    "teams.{$index}.security_team_id" => 'Regu harus berada pada unit yang sama dengan periode.',
                 ]);
             }
 
@@ -372,8 +366,8 @@ class SchedulePeriodController extends Controller
 
             $this->assertNoPeriodForTeamMonth(
                 (int) $team->id,
-                (int) ($validated['year'] ?? Carbon::parse($validated['start_date'])->year),
-                (int) ($validated['month'] ?? Carbon::parse($validated['start_date'])->month)
+                $validated['start_date'],
+                $validated['end_date']
             );
 
             $this->assertNoOverlap(
@@ -417,7 +411,7 @@ class SchedulePeriodController extends Controller
         }
 
         try {
-            $periods = DB::transaction(function () use ($request, $validated, $preparedTeams) {
+            $periods = DB::transaction(function () use ($request, $validated, $preparedTeams, $post) {
                 $created = [];
 
                 foreach ($preparedTeams as $prepared) {
@@ -427,8 +421,8 @@ class SchedulePeriodController extends Controller
 
                     $this->assertNoPeriodForTeamMonth(
                         (int) $team->id,
-                        (int) ($validated['year'] ?? Carbon::parse($validated['start_date'])->year),
-                        (int) ($validated['month'] ?? Carbon::parse($validated['start_date'])->month)
+                        $validated['start_date'],
+                        $validated['end_date']
                     );
 
                     $this->assertNoOverlap(
@@ -439,12 +433,15 @@ class SchedulePeriodController extends Controller
 
                     $period = SchedulePeriod::create([
                         'unit_id' => $validated['unit_id'],
-                        'security_post_id' => $validated['security_post_id'],
+                        'security_post_id' => $post?->id,
                         'security_team_id' => $team->id,
+                        'security_team_name' => $team->name,
+                        'security_team_code' => $team->code,
                         'name' => $validated['name'],
                         'start_date' => $validated['start_date'],
                         'end_date' => $validated['end_date'],
-                        'status' => $validated['status'],
+                        'status' => SchedulePeriod::STATUS_DRAFT,
+                        'method' => SchedulePeriod::METHOD_ROTATION,
                         'created_by' => $request->user()->id,
                     ]);
 
@@ -463,19 +460,145 @@ class SchedulePeriodController extends Controller
                 ->with('error', 'Tidak dapat membuat periode jadwal massal: '.$exception->getMessage());
         }
 
+        $preview = app(SchedulePreviewService::class)->make(
+            $periods,
+            collect($periods)->mapWithKeys(fn (SchedulePeriod $period) => [(int) $period->id => $validated['status']])->all(),
+            (int) $request->user()->id,
+            'bulk'
+        );
+
+        return redirect()->route('admin.schedule-period.preview', $preview['token']);
+    }
+
+    /**
+     * Editable preview page for freshly created draft periods.
+     */
+    public function previewPage(Request $request, string $token, SchedulePreviewService $previews): Response|RedirectResponse
+    {
+        $preview = $previews->get($token, (int) $request->user()->id);
+
+        if ($preview === null) {
+            return redirect()
+                ->route('admin.schedule-period.index')
+                ->with('error', 'Preview jadwal tidak ditemukan atau sudah kedaluwarsa. Silakan buat ulang periode.');
+        }
+
+        $this->authorizePreviewPeriods($preview, $request);
+        $options = $previews->options($preview);
+
+        return Inertia::render('Admin/SchedulePeriod/Preview', [
+            'token' => $token,
+            'preview' => $preview,
+            'shiftOptions' => (object) $options['shifts'],
+            'postOptions' => (object) $options['posts'],
+        ]);
+    }
+
+    /**
+     * Update a single preview row (shift and/or post) without touching schedules.
+     */
+    public function previewUpdateRow(Request $request, string $token, SchedulePreviewService $previews): JsonResponse
+    {
+        $preview = $previews->get($token, (int) $request->user()->id);
+
+        abort_if($preview === null, 404, 'Preview jadwal tidak ditemukan atau sudah kedaluwarsa.');
+
+        $this->authorizePreviewPeriods($preview, $request);
+
+        $validated = $request->validate([
+            'key' => ['required', 'string', 'max:160'],
+            'shift_id' => ['required', 'integer'],
+            'security_post_id' => ['nullable', 'integer'],
+        ]);
+
+        $row = $previews->updateRow($preview, $validated['key'], $validated);
+
+        return response()->json(['row' => $row]);
+    }
+
+    /**
+     * Persist the previewed schedules for all draft periods in one transaction.
+     */
+    public function previewConfirm(Request $request, string $token, SchedulePreviewService $previews): RedirectResponse
+    {
+        $preview = $previews->get($token, (int) $request->user()->id);
+
+        if ($preview === null) {
+            return redirect()
+                ->route('admin.schedule-period.index')
+                ->with('error', 'Preview jadwal tidak ditemukan atau sudah kedaluwarsa. Silakan buat ulang periode.');
+        }
+
+        $this->authorizePreviewPeriods($preview, $request);
+
+        try {
+            $result = $previews->confirm($preview, $request->user());
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'preview' => 'Sebagian jadwal gagal disimpan karena bentrok dengan jadwal lain yang baru dibuat. Muat ulang preview lalu coba lagi.',
+            ]);
+        }
+
+        $periods = $preview['periods'] ?? [];
+
+        $message = sprintf('%d jadwal berhasil dibuat.', (int) $result['created']);
+
+        if ((int) $result['updated'] > 0) {
+            $message .= sprintf(' %d jadwal sistem diperbarui.', (int) $result['updated']);
+        }
+
+        if ((int) $result['manual_preserved'] > 0) {
+            $message .= sprintf(' %d penyesuaian manual dipertahankan.', (int) $result['manual_preserved']);
+        }
+
+        if (count($periods) === 1) {
+            return redirect()
+                ->route('admin.schedule-period.show', (int) $periods[0]['id'])
+                ->with('success', $message);
+        }
+
         return redirect()
             ->route('admin.schedule-period.index')
-            ->with('success', count($periods).' periode jadwal berhasil dibuat.')
-            ->with('bulk_created', collect($periods)->map(fn (SchedulePeriod $period) => [
-                'id' => $period->id,
-                'name' => $period->name,
-                'team_name' => $period->securityTeam?->name ?? '-',
-                'start_date' => $period->start_date?->toDateString(),
-                'end_date' => $period->end_date?->toDateString(),
-                'status' => $period->status,
-                'status_label' => $this->statusLabel($period->status),
-                'show_url' => route('admin.schedule-period.show', $period->id),
-            ])->values()->all());
+            ->with('success', $message);
+    }
+
+    /**
+     * Cancel a preview and remove untouched draft periods.
+     */
+    public function previewDiscard(Request $request, string $token, SchedulePreviewService $previews): RedirectResponse
+    {
+        $preview = $previews->get($token, (int) $request->user()->id);
+
+        if ($preview === null) {
+            return redirect()
+                ->route('admin.schedule-period.index')
+                ->with('error', 'Preview jadwal tidak ditemukan atau sudah kedaluwarsa.');
+        }
+
+        $this->authorizePreviewPeriods($preview, $request);
+        $previews->discard($preview);
+
+        return redirect()
+            ->route('admin.schedule-period.index')
+            ->with('success', 'Preview dibatalkan dan draft periode yang belum memiliki jadwal telah dihapus.');
+    }
+
+    /**
+     * @param  array<string, mixed>  $preview
+     */
+    private function authorizePreviewPeriods(array $preview, Request $request): void
+    {
+        $scope = $this->unitScope($request);
+
+        if ($scope === null) {
+            return;
+        }
+
+        foreach ($preview['periods'] ?? [] as $period) {
+            if (! in_array((int) $period['unit_id'], $scope, true)) {
+                abort(403);
+            }
+        }
     }
 
     /**
@@ -500,6 +623,7 @@ class SchedulePeriodController extends Controller
             ->with([
                 'security:id,full_name,registration_number',
                 'shift:id,name,code,start_time,end_time,end_day_offset',
+                'securityPost:id,post_code,name',
                 'updater:id,name',
             ])
             ->orderBy('date')
@@ -514,6 +638,8 @@ class SchedulePeriodController extends Controller
                 'shift_id' => $schedule->shift_id,
                 'shift_name' => $schedule->shift?->name,
                 'shift_time' => $this->shiftTime($schedule->shift),
+                'security_post_id' => $schedule->security_post_id,
+                'post_name' => $schedule->securityPost?->name ?? $period->securityPost?->name,
                 'pattern_day_order' => $schedule->pattern_day_order,
                 'source' => $schedule->source,
                 'notes' => $schedule->notes,
@@ -525,24 +651,38 @@ class SchedulePeriodController extends Controller
             ->where('unit_id', $period->unit_id)
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'name', 'code', 'start_time', 'end_time', 'end_day_offset'])
+            ->get(['id', 'name', 'code', 'type', 'start_time', 'end_time', 'end_day_offset'])
             ->map(fn (Shift $shift) => [
                 'value' => $shift->id,
                 'label' => $shift->name.($this->shiftTime($shift) ? ' ('.$this->shiftTime($shift).')' : ''),
+                'type' => $shift->type,
+                'name' => $shift->name,
+            ]);
+
+        $postOptions = SecurityPost::query()
+            ->where('unit_id', $period->unit_id)
+            ->orderBy('name')
+            ->get(['id', 'post_code', 'name'])
+            ->map(fn (SecurityPost $post) => [
+                'value' => $post->id,
+                'label' => $post->name,
+                'post_code' => $post->post_code,
             ]);
 
         return Inertia::render('Admin/SchedulePeriod/Show', [
             'period' => $this->transform($period),
             'schedules' => $schedules,
             'shiftOptions' => $shiftOptions,
+            'postOptions' => $postOptions,
             'isLocked' => $period->status === SchedulePeriod::STATUS_COMPLETED,
+            'isManual' => $period->isManual(),
         ]);
     }
 
     /**
      * Manually adjust the shift of one schedule row in this period.
      */
-    public function updateSchedule(Request $request, int $id, int $scheduleId): RedirectResponse
+    public function updateSchedule(Request $request, int $id, int $scheduleId): RedirectResponse|JsonResponse
     {
         $period = SchedulePeriod::findOrFail($id);
         $this->authorizeScope($request, $period);
@@ -561,9 +701,16 @@ class SchedulePeriodController extends Controller
                     ->where('unit_id', $period->unit_id)
                     ->where('is_active', true),
             ],
+            'security_post_id' => [
+                'nullable',
+                'integer',
+                'bail',
+                Rule::exists('security_posts', 'id'),
+            ],
             'notes' => ['required', 'string', 'max:1000'],
         ], [
             'shift_id.exists' => 'Shift pengganti harus aktif dan berasal dari unit periode.',
+            'security_post_id.exists' => 'Pos jaga yang dipilih tidak valid.',
             'notes.required' => 'Alasan perubahan wajib diisi.',
         ]);
 
@@ -583,7 +730,7 @@ class SchedulePeriodController extends Controller
             }
 
             $schedule = Schedule::query()
-                ->with(['security:id,full_name', 'shift:id,name'])
+                ->with(['security:id,full_name', 'shift:id,name,type', 'securityPost:id,name'])
                 ->where('schedule_period_id', $lockedPeriod->id)
                 ->lockForUpdate()
                 ->findOrFail($scheduleId);
@@ -600,23 +747,96 @@ class SchedulePeriodController extends Controller
                 ]);
             }
 
-            if ((int) $schedule->shift_id === (int) $validated['shift_id']) {
+            $hasAttendanceActivity = AttendanceRecord::query()
+                ->where('schedule_id', $schedule->id)
+                ->where(function ($query) {
+                    $query->whereNotNull('check_in_at')
+                        ->orWhereNotNull('check_out_at')
+                        ->orWhereNotNull('corrected_check_in_at')
+                        ->orWhereNotNull('corrected_check_out_at')
+                        ->orWhereNotNull('corrected_status')
+                        ->orWhereNotNull('absent_marked_at')
+                        ->orWhereNotNull('snapshot_locked_at')
+                        ->orWhereHas('corrections');
+                })
+                ->exists();
+
+            if ($hasAttendanceActivity) {
                 throw ValidationException::withMessages([
-                    'shift_id' => 'Shift pengganti sama dengan shift saat ini.',
+                    'schedule' => 'Jadwal ini tidak dapat disesuaikan karena sudah memiliki riwayat absensi.',
+                ]);
+            }
+
+            $isManualPeriod = ($lockedPeriod->method ?? SchedulePeriod::METHOD_ROTATION) === SchedulePeriod::METHOD_MANUAL;
+
+            $newPostId = null;
+            $postInput = $validated['security_post_id'] ?? null;
+
+            if ($isManualPeriod) {
+                $newShift = Shift::query()->find($validated['shift_id']);
+
+                if ($newShift === null) {
+                    throw ValidationException::withMessages([
+                        'shift_id' => 'Shift pengganti tidak ditemukan.',
+                    ]);
+                }
+
+                if ($newShift->isDayOff()) {
+                    if ($postInput !== null && $postInput !== '') {
+                        throw ValidationException::withMessages([
+                            'security_post_id' => 'Lepas Dinas tidak boleh memiliki pos jaga.',
+                        ]);
+                    }
+
+                    $newPostId = null;
+                } elseif ($postInput === null || $postInput === '') {
+                    throw ValidationException::withMessages([
+                        'security_post_id' => 'Pos jaga wajib dipilih untuk shift kerja.',
+                    ]);
+                } else {
+                    $post = SecurityPost::query()->find((int) $postInput);
+
+                    if ($post === null || (int) $post->unit_id !== (int) $lockedPeriod->unit_id) {
+                        throw ValidationException::withMessages([
+                            'security_post_id' => 'Pos jaga harus berasal dari unit periode.',
+                        ]);
+                    }
+
+                    $newPostId = (int) $post->id;
+                }
+            }
+
+            $shiftChanged = (int) $schedule->shift_id !== (int) $validated['shift_id'];
+            $postChanged = $isManualPeriod
+                && (int) ($schedule->security_post_id ?? 0) !== (int) ($newPostId ?? 0);
+
+            if (! $shiftChanged && ! $postChanged) {
+                throw ValidationException::withMessages([
+                    'shift_id' => 'Shift atau pos jaga pengganti sama dengan data saat ini.',
                 ]);
             }
 
             $oldShiftId = $schedule->shift_id;
             $oldShiftName = $schedule->shift?->name;
+            $oldPostId = $schedule->security_post_id;
+            $oldPostName = $schedule->securityPost?->name;
 
-            // ponytail: only shift/source/notes/updated_by change; date and security stay fixed, so the
-            // (security_id, date) unique index cannot be violated here.
-            $schedule->update([
+            $updatePayload = [
                 'shift_id' => (int) $validated['shift_id'],
                 'source' => Schedule::SOURCE_ADJUSTMENT,
                 'notes' => trim($validated['notes']),
                 'updated_by' => $request->user()->id,
-            ]);
+            ];
+
+            if ($isManualPeriod) {
+                $updatePayload['security_post_id'] = $newPostId;
+            }
+
+            // ponytail: only shift/post/source/notes/updated_by change; date and security stay fixed,
+            // so the (security_id, date) unique index cannot be violated here.
+            $schedule->update($updatePayload);
+
+            app(\App\Services\PatrolSessionGenerator::class)->syncScheduleAfterAdjustment((int) $schedule->id);
 
             $logPayload = [
                 'schedule_id' => $schedule->id,
@@ -624,13 +844,20 @@ class SchedulePeriodController extends Controller
                 'security_name' => $schedule->security?->full_name,
                 'old_shift_id' => $oldShiftId,
                 'old_shift_name' => $oldShiftName,
+                'old_post_id' => $oldPostId,
+                'old_post_name' => $oldPostName,
                 'new_shift_id' => (int) $validated['shift_id'],
+                'new_post_id' => $newPostId,
                 'notes' => trim($validated['notes']),
             ];
         });
 
         if ($logPayload !== null) {
             $newShiftName = Shift::query()->whereKey($logPayload['new_shift_id'])->value('name');
+            $newPostName = $logPayload['new_post_id'] !== null
+                ? SecurityPost::query()->whereKey($logPayload['new_post_id'])->value('name')
+                : null;
+
             app(\App\Services\ActivityLogService::class)->log([
                 'action' => 'updated',
                 'module' => 'Periode Jadwal',
@@ -638,8 +865,26 @@ class SchedulePeriodController extends Controller
                 'subject_type' => Schedule::class,
                 'subject_id' => $logPayload['schedule_id'],
                 'unit_id' => $period->unit_id,
-                'old_values' => ['shift_id' => $logPayload['old_shift_id'], 'shift_name' => $logPayload['old_shift_name']],
-                'new_values' => ['shift_id' => $logPayload['new_shift_id'], 'shift_name' => $newShiftName, 'notes' => $logPayload['notes'], 'source' => Schedule::SOURCE_ADJUSTMENT],
+                'old_values' => [
+                    'shift_id' => $logPayload['old_shift_id'],
+                    'shift_name' => $logPayload['old_shift_name'],
+                    'security_post_id' => $logPayload['old_post_id'],
+                    'post_name' => $logPayload['old_post_name'],
+                ],
+                'new_values' => [
+                    'shift_id' => $logPayload['new_shift_id'],
+                    'shift_name' => $newShiftName,
+                    'security_post_id' => $logPayload['new_post_id'],
+                    'post_name' => $newPostName,
+                    'notes' => $logPayload['notes'],
+                    'source' => Schedule::SOURCE_ADJUSTMENT,
+                ],
+            ]);
+        }
+
+        if ($request->wantsJson() && ! $request->header('X-Inertia')) {
+            return response()->json([
+                'message' => 'Jadwal berhasil disesuaikan secara manual.',
             ]);
         }
 
@@ -778,6 +1023,9 @@ class SchedulePeriodController extends Controller
             'period' => $this->transform($period),
             ...$this->referenceProps($scope),
             'previousPeriods' => $this->previousPeriods($scope, (int) $period->id),
+            'shifts' => $this->shiftOptions($scope),
+            'posts' => $this->postOptions($scope),
+            'schedules' => $this->periodScheduleRows($period),
         ]);
     }
 
@@ -823,9 +1071,43 @@ class SchedulePeriodController extends Controller
             $this->assertLockedFieldsUnchanged($period, $validated);
             $this->assertLockedMembersUnchanged($period, $request);
 
-            DB::transaction(function () use ($period, $validated) {
+            $scheduleRows = $request->exists('schedules')
+                ? $this->validateScheduleRows($period, (array) $request->input('schedules', []))
+                : null;
+
+            DB::transaction(function () use ($period, $validated, $scheduleRows, $request) {
                 $period->update([
                     'name' => $validated['name'],
+                    'status' => $validated['status'],
+                ]);
+
+                if ($scheduleRows !== null) {
+                    $this->applyScheduleRows($period, $scheduleRows, (int) $request->user()->id);
+                }
+            });
+
+            return redirect()
+                ->route('admin.schedule-period.show', $period->id)
+                ->with('success', 'Periode jadwal berhasil diperbarui.');
+        }
+
+        if ($period->security_team_id === null) {
+            if ($request->exists('members') || ($request->input('copy_from_period_id') !== null && $request->input('copy_from_period_id') !== '')) {
+                throw ValidationException::withMessages([
+                    'copy_from_period_id' => 'Regu periode ini sudah dihapus; komposisi anggota tidak dapat diubah/disalin.',
+                ]);
+            }
+            // Historical period whose team was deleted: keep team fields null and preserve snapshots.
+            DB::transaction(function () use ($period, $validated) {
+                $period->update([
+                    'unit_id' => $validated['unit_id'],
+                    'security_post_id' => $validated['security_post_id'],
+                    'security_team_id' => null,
+                    'security_team_name' => $period->security_team_name,
+                    'security_team_code' => $period->security_team_code,
+                    'name' => $validated['name'],
+                    'start_date' => $validated['start_date'],
+                    'end_date' => $validated['end_date'],
                     'status' => $validated['status'],
                 ]);
             });
@@ -835,7 +1117,7 @@ class SchedulePeriodController extends Controller
                 ->with('success', 'Periode jadwal berhasil diperbarui.');
         }
 
-        $team = SecurityTeam::with('securityPost.unit')->findOrFail($validated['security_team_id']);
+        $team = SecurityTeam::query()->findOrFail($validated['security_team_id']);
 
         if (
             (int) $team->id !== (int) $period->security_team_id
@@ -850,8 +1132,8 @@ class SchedulePeriodController extends Controller
 
         $this->assertNoPeriodForTeamMonth(
             (int) $team->id,
-            (int) ($validated['year'] ?? Carbon::parse($validated['start_date'])->year),
-            (int) ($validated['month'] ?? Carbon::parse($validated['start_date'])->month),
+            $validated['start_date'],
+            $validated['end_date'],
             (int) $period->id
         );
 
@@ -869,11 +1151,13 @@ class SchedulePeriodController extends Controller
             $members = $this->resolveMembers($request, $source, $team, (int) $validated['unit_id'], $validated['start_date']);
         }
 
-        DB::transaction(function () use ($period, $validated, $members) {
+        DB::transaction(function () use ($period, $validated, $members, $team) {
             $period->update([
                 'unit_id' => $validated['unit_id'],
                 'security_post_id' => $validated['security_post_id'],
                 'security_team_id' => $validated['security_team_id'],
+                'security_team_name' => $team->name,
+                'security_team_code' => $team->code,
                 'name' => $validated['name'],
                 'start_date' => $validated['start_date'],
                 'end_date' => $validated['end_date'],
@@ -996,7 +1280,7 @@ class SchedulePeriodController extends Controller
             ->count();
         $manualCount = Schedule::query()
             ->where('schedule_period_id', $periodId)
-            ->where('source', Schedule::SOURCE_ADJUSTMENT)
+            ->whereIn('source', [Schedule::SOURCE_ADJUSTMENT, Schedule::SOURCE_MANUAL])
             ->count();
 
         $memberCount = SchedulePeriodMember::query()
@@ -1048,7 +1332,7 @@ class SchedulePeriodController extends Controller
                 'status_label' => $this->statusLabel($period->status),
                 'unit_name' => $period->unit?->unit_name ?? '-',
                 'post_name' => $period->securityPost?->name ?? '-',
-                'team_name' => $period->securityTeam?->name ?? '-',
+                'team_name' => $period->securityTeam?->name ?? $period->security_team_name ?? '-',
             ],
             'is_locked' => $isLocked,
             'can_delete' => ! $isLocked,
@@ -1282,7 +1566,6 @@ class SchedulePeriodController extends Controller
     {
         return [
             'units' => $this->units($scope),
-            'posts' => $this->posts($scope),
             'teams' => $this->teamOptions($scope),
             'patterns' => $this->patterns($scope),
             'securities' => $this->securities($scope),
@@ -1316,22 +1599,19 @@ class SchedulePeriodController extends Controller
         }
 
         if ($teamId !== null) {
-            $team = SecurityTeam::with('securityPost')->find($teamId);
+            $team = SecurityTeam::query()->find($teamId);
             $allowed = $team !== null
-                && $team->securityPost !== null
-                && ($scope === null || in_array((int) $team->securityPost->unit_id, $scope, true))
-                && ($postId === null || (int) $team->security_post_id === $postId);
+                && ($scope === null || in_array((int) $team->unit_id, $scope, true))
+                && ($unitId === null || (int) $team->unit_id === $unitId);
             if (! $allowed) {
                 $teamId = null;
             } else {
-                $postId = $postId ?? (int) $team->security_post_id;
-                $unitId = $unitId ?? (int) $team->securityPost->unit_id;
+                $unitId = $unitId ?? (int) $team->unit_id;
             }
         }
 
         return [
             'unit_id' => $unitId ?? '',
-            'security_post_id' => $postId ?? '',
             'security_team_id' => $teamId ?? '',
             'start_date' => $startDate ?? '',
         ];
@@ -1345,22 +1625,27 @@ class SchedulePeriodController extends Controller
      */
     private function validatePeriod(Request $request, ?array $scope, ?int $ignoreId = null): array
     {
+        $teamRule = ['required', 'integer', Rule::exists('security_teams', 'id')->where(
+            fn ($query) => $query->where('unit_id', (int) $request->input('unit_id'))
+        )];
+        if ($ignoreId !== null) {
+            $existing = SchedulePeriod::query()->find($ignoreId);
+            if ($existing && $existing->security_team_id === null) {
+                $teamRule = ['nullable', 'prohibited']; // historical period: team was permanently deleted
+            }
+        }
+
         $validated = $request->validate([
             'unit_id' => array_merge($this->unitIdRules($scope), ['required']),
+            // Legacy field: no longer required for new periods. Pos jaga harian comes from schedule pattern details.
             'security_post_id' => [
-                'required',
+                'nullable',
                 'integer',
                 Rule::exists('security_posts', 'id')->where(
                     fn ($query) => $query->where('unit_id', (int) $request->input('unit_id'))
                 ),
             ],
-            'security_team_id' => [
-                'required',
-                'integer',
-                Rule::exists('security_teams', 'id')->where(
-                    fn ($query) => $query->where('security_post_id', (int) $request->input('security_post_id'))
-                ),
-            ],
+            'security_team_id' => $teamRule,
             'month' => ['nullable', 'integer', 'between:1,12'],
             'year' => ['nullable', 'integer', 'between:2000,2100'],
             'name' => ['required', 'string', 'max:255'],
@@ -1374,6 +1659,13 @@ class SchedulePeriodController extends Controller
             'members.*.start_offset' => ['nullable', 'integer', 'min:0'],
         ]);
 
+        // Preserve legacy post on edits when form no longer submits it.
+        if ($ignoreId !== null && ! $request->has('security_post_id')) {
+            $existing = $existing ?? SchedulePeriod::query()->find($ignoreId);
+            $validated['security_post_id'] = $existing?->security_post_id;
+        } else {
+            $validated['security_post_id'] = $validated['security_post_id'] ?? null;
+        }
         return $validated;
     }
 
@@ -1461,7 +1753,7 @@ class SchedulePeriodController extends Controller
      */
     private function validateMemberRows(array $rows, int $unitId, SecurityTeam $team): array
     {
-        $team->loadMissing('securityPost.unit');
+        $team->loadMissing('unit');
 
         $securityIds = collect($rows)
             ->pluck('security_id')
@@ -1577,7 +1869,7 @@ class SchedulePeriodController extends Controller
      */
     private function activeTeamMemberRows(SecurityTeam $team, string $startDate): array
     {
-        $team->loadMissing('securityPost.unit');
+        $team->loadMissing('unit');
 
         return $team->members()
             ->with(['security:id,user_id,full_name,registration_number', 'security.user:id,unit_id'])
@@ -1600,21 +1892,13 @@ class SchedulePeriodController extends Controller
 
     private function assertNoPeriodForTeamMonth(
         int $teamId,
-        int $year,
-        int $month,
+        string $startDate,
+        string $endDate,
         ?int $ignoreId = null
     ): void {
-        $exists = SchedulePeriod::query()
-            ->where('security_team_id', $teamId)
-            ->when($ignoreId !== null, fn ($query) => $query->whereKeyNot($ignoreId))
-            ->get()
-            ->contains(fn (SchedulePeriod $period) => $period->start_date !== null
-                && (int) $period->start_date->year === $year
-                && (int) $period->start_date->month === $month);
-
-        if ($exists) {
+        if (SchedulePeriod::hasPeriodInMonthRange($teamId, $startDate, $endDate, $ignoreId)) {
             throw ValidationException::withMessages([
-                'start_date' => 'Regu ini sudah memiliki periode jadwal pada bulan dan tahun tersebut.',
+                'start_date' => 'Regu ini sudah memiliki periode jadwal pada salah satu bulan dalam rentang tanggal tersebut.',
             ]);
         }
     }
@@ -1646,7 +1930,7 @@ class SchedulePeriodController extends Controller
         $locked = [
             'unit_id' => [(int) $validated['unit_id'], (int) $period->unit_id],
             'security_post_id' => [(int) $validated['security_post_id'], (int) $period->security_post_id],
-            'security_team_id' => [(int) $validated['security_team_id'], (int) $period->security_team_id],
+            'security_team_id' => [(int) ($validated['security_team_id'] ?? 0), (int) ($period->security_team_id ?? 0)],
             'start_date' => [$validated['start_date'], $period->start_date->toDateString()],
             'end_date' => [$validated['end_date'], $period->end_date->toDateString()],
         ];
@@ -1714,6 +1998,225 @@ class SchedulePeriodController extends Controller
         return $signature;
     }
 
+    /**
+     * Validate the matrix payload submitted by the manual edit form.
+     *
+     * @param  array<int, mixed>  $rows
+     * @return array<int, array{security_id: int, date: string, shift_id: int, security_post_id: int|null, schedule_period_member_id: int}>
+     */
+    private function validateScheduleRows(SchedulePeriod $period, array $rows): array
+    {
+        if ($period->status === SchedulePeriod::STATUS_COMPLETED) {
+            throw ValidationException::withMessages([
+                'schedules' => 'Periode sudah selesai sehingga jadwal tidak dapat diubah.',
+            ]);
+        }
+
+        $startDate = $period->start_date->toDateString();
+        $endDate = $period->end_date->toDateString();
+
+        $members = $period->members()->get(['id', 'security_id']);
+        $memberIds = $members->pluck('security_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+        $memberIdBySecurity = $members->mapWithKeys(
+            fn (SchedulePeriodMember $member) => [(int) $member->security_id => (int) $member->id]
+        );
+
+        $shifts = Shift::query()
+            ->where('unit_id', $period->unit_id)
+            ->where('is_active', true)
+            ->get()
+            ->keyBy('id');
+
+        $posts = SecurityPost::query()
+            ->where('unit_id', $period->unit_id)
+            ->get()
+            ->keyBy('id');
+
+        $daysCount = (int) Carbon::parse($startDate)->startOfDay()
+            ->diffInDays(Carbon::parse($endDate)->startOfDay()) + 1;
+
+        $prepared = [];
+        $seen = [];
+
+        foreach (array_values($rows) as $row) {
+            $securityId = (int) ($row['security_id'] ?? 0);
+            $rawDate = trim((string) ($row['date'] ?? ''));
+
+            if (! $memberIds->contains($securityId)) {
+                throw ValidationException::withMessages([
+                    'schedules' => 'Satpam bukan anggota aktif regu pada periode ini.',
+                ]);
+            }
+
+            try {
+                $date = Carbon::createFromFormat('Y-m-d', $rawDate)->startOfDay();
+            } catch (\Throwable) {
+                throw ValidationException::withMessages([
+                    'schedules' => 'Tanggal jadwal tidak valid.',
+                ]);
+            }
+
+            $dateString = $date->toDateString();
+
+            if ($dateString < $startDate || $dateString > $endDate) {
+                throw ValidationException::withMessages([
+                    'schedules' => 'Tanggal jadwal harus berada di dalam rentang periode.',
+                ]);
+            }
+
+            $key = $securityId.'|'.$dateString;
+
+            if (isset($seen[$key])) {
+                throw ValidationException::withMessages([
+                    'schedules' => 'Terdapat jadwal ganda untuk satpam dan tanggal yang sama.',
+                ]);
+            }
+
+            $seen[$key] = true;
+
+            $shiftId = (int) ($row['shift_id'] ?? 0);
+            $shift = $shifts->get($shiftId);
+
+            if ($shift === null) {
+                throw ValidationException::withMessages([
+                    'schedules' => 'Shift tidak aktif atau bukan milik unit periode.',
+                ]);
+            }
+
+            $postId = $row['security_post_id'] ?? null;
+            $postId = $postId === null || $postId === '' ? null : (int) $postId;
+
+            if ($shift->isDayOff()) {
+                if ($postId !== null) {
+                    throw ValidationException::withMessages([
+                        'schedules' => 'Shift Lepas Dinas tidak boleh memiliki pos jaga.',
+                    ]);
+                }
+
+                $postId = null;
+            } elseif ($postId === null || ! $posts->has($postId)) {
+                throw ValidationException::withMessages([
+                    'schedules' => 'Pos jaga wajib dipilih untuk shift kerja dan harus berasal dari unit periode.',
+                ]);
+            }
+
+            $prepared[] = [
+                'security_id' => $securityId,
+                'date' => $dateString,
+                'shift_id' => $shiftId,
+                'security_post_id' => $postId,
+                'schedule_period_member_id' => $memberIdBySecurity[$securityId],
+            ];
+        }
+
+        $expectedCount = $memberIds->count() * $daysCount;
+
+        if (count($prepared) !== $expectedCount) {
+            throw ValidationException::withMessages([
+                'schedules' => sprintf(
+                    'Jadwal belum lengkap. Diperlukan %d jadwal (anggota x hari), tetapi hanya %d yang dikirim.',
+                    $expectedCount,
+                    count($prepared)
+                ),
+            ]);
+        }
+
+        return $prepared;
+    }
+
+    /**
+     * Apply validated matrix rows in place: only changed rows are updated and
+     * missing rows are inserted. Nothing is ever deleted.
+     *
+     * @param  array<int, array{security_id: int, date: string, shift_id: int, security_post_id: int|null, schedule_period_member_id: int}>  $rows
+     */
+    private function applyScheduleRows(SchedulePeriod $period, array $rows, int $actorId): void
+    {
+        $existing = Schedule::query()
+            ->where('schedule_period_id', $period->id)
+            ->get(['id', 'security_id', 'date', 'shift_id', 'security_post_id'])
+            ->keyBy(fn (Schedule $schedule) => $schedule->security_id.'|'.$schedule->date->toDateString());
+
+        $updates = [];
+        $creates = [];
+
+        foreach ($rows as $row) {
+            $current = $existing->get($row['security_id'].'|'.$row['date']);
+
+            if ($current === null) {
+                $creates[] = $row;
+
+                continue;
+            }
+
+            $shiftChanged = (int) $current->shift_id !== $row['shift_id'];
+            $postChanged = (int) ($current->security_post_id ?? 0) !== (int) ($row['security_post_id'] ?? 0);
+
+            if ($shiftChanged || $postChanged) {
+                $updates[] = ['schedule' => $current, 'row' => $row];
+            }
+        }
+
+        if ($updates !== []) {
+            $scheduleIds = array_map(fn (array $item) => (int) $item['schedule']->id, $updates);
+
+            $hasAttendance = AttendanceRecord::query()
+                ->whereIn('schedule_id', $scheduleIds)
+                ->where(function ($query) {
+                    $query->whereNotNull('check_in_at')
+                        ->orWhereNotNull('check_out_at')
+                        ->orWhereNotNull('corrected_check_in_at')
+                        ->orWhereNotNull('corrected_check_out_at')
+                        ->orWhereNotNull('corrected_status')
+                        ->orWhereNotNull('absent_marked_at')
+                        ->orWhereNotNull('snapshot_locked_at')
+                        ->orWhereHas('corrections');
+                })
+                ->exists();
+
+            if ($hasAttendance) {
+                throw ValidationException::withMessages([
+                    'schedules' => 'Terdapat jadwal yang sudah memiliki riwayat absensi sehingga tidak dapat diubah.',
+                ]);
+            }
+        }
+
+        $generator = app(\App\Services\PatrolSessionGenerator::class);
+
+        foreach ($updates as $item) {
+            $item['schedule']->update([
+                'shift_id' => $item['row']['shift_id'],
+                'security_post_id' => $item['row']['security_post_id'],
+                'source' => Schedule::SOURCE_ADJUSTMENT,
+                'updated_by' => $actorId,
+            ]);
+
+            $generator->syncScheduleAfterAdjustment((int) $item['schedule']->id);
+        }
+
+        foreach ($creates as $row) {
+            $schedule = Schedule::create([
+                'schedule_period_id' => $period->id,
+                'schedule_period_member_id' => $row['schedule_period_member_id'],
+                'security_id' => $row['security_id'],
+                'shift_id' => $row['shift_id'],
+                'security_post_id' => $row['security_post_id'],
+                'schedule_pattern_id' => null,
+                'pattern_day_order' => null,
+                'date' => $row['date'],
+                'source' => Schedule::SOURCE_MANUAL,
+                'notes' => null,
+                'created_by' => $actorId,
+                'updated_by' => null,
+            ]);
+
+            $generator->syncScheduleAfterAdjustment((int) $schedule->id);
+        }
+    }
+
     private function normalizeInput(Request $request): void
     {
         $month = $request->input('month');
@@ -1751,7 +2254,7 @@ class SchedulePeriodController extends Controller
             'security_post_id' => $period->security_post_id,
             'post_name' => $period->securityPost?->name ?? '-',
             'security_team_id' => $period->security_team_id,
-            'team_name' => $period->securityTeam?->name ?? '-',
+            'team_name' => $period->securityTeam?->name ?? $period->security_team_name ?? '-',
             'start_date' => $period->start_date?->format('Y-m-d'),
             'end_date' => $period->end_date?->format('Y-m-d'),
             'start_date_label' => $period->start_date?->format('d M Y'),
@@ -1761,6 +2264,8 @@ class SchedulePeriodController extends Controller
             'is_active' => $period->status === SchedulePeriod::STATUS_ACTIVE,
             'status' => $period->status,
             'status_label' => $this->statusLabel($period->status),
+            'method' => $period->method ?? SchedulePeriod::METHOD_ROTATION,
+            'is_manual' => $period->isManual(),
         ];
     }
 
@@ -1773,7 +2278,7 @@ class SchedulePeriodController extends Controller
             'security_post_id' => $period->security_post_id,
             'post_name' => $period->securityPost?->name ?? '-',
             'security_team_id' => $period->security_team_id,
-            'team_name' => $period->securityTeam?->name ?? '-',
+            'team_name' => $period->securityTeam?->name ?? $period->security_team_name ?? '-',
             'name' => $period->name,
             'start_date' => $period->start_date?->format('Y-m-d'),
             'end_date' => $period->end_date?->format('Y-m-d'),
@@ -1781,6 +2286,8 @@ class SchedulePeriodController extends Controller
             'end_date_label' => $period->end_date?->format('d M Y'),
             'status' => $period->status,
             'status_label' => $this->statusLabel($period->status),
+            'method' => $period->method ?? SchedulePeriod::METHOD_ROTATION,
+            'is_manual' => $period->isManual(),
             'schedules_count' => (int) $period->schedules_count,
             'has_schedules' => $period->schedules_count > 0,
             'members' => $period->members->map(fn ($member) => [
@@ -1847,23 +2354,83 @@ class SchedulePeriodController extends Controller
      * @param  array<int, int>|null  $scope
      * @return array<int, array<string, mixed>>
      */
+    private function shiftOptions(?array $scope): array
+    {
+        return Shift::query()
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'unit_id', 'name', 'code', 'type', 'start_time', 'end_time', 'end_day_offset', 'color'])
+            ->map(fn (Shift $shift) => [
+                'value' => $shift->id,
+                'label' => $shift->name,
+                'unit_id' => $shift->unit_id,
+                'name' => $shift->name,
+                'code' => $shift->code,
+                'type' => $shift->type,
+                'start_time' => $shift->start_time !== null ? substr((string) $shift->start_time, 0, 5) : null,
+                'end_time' => $shift->end_time !== null ? substr((string) $shift->end_time, 0, 5) : null,
+                'end_day_offset' => (int) $shift->end_day_offset,
+                'color' => $shift->color,
+            ])
+            ->toArray();
+    }
+
+    /**
+     * @param  array<int, int>|null  $scope
+     * @return array<int, array<string, mixed>>
+     */
+    private function postOptions(?array $scope): array
+    {
+        return SecurityPost::query()
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
+            ->orderBy('name')
+            ->get(['id', 'unit_id', 'post_code', 'name'])
+            ->map(fn (SecurityPost $post) => [
+                'value' => $post->id,
+                'label' => $post->name,
+                'unit_id' => $post->unit_id,
+                'post_code' => $post->post_code,
+            ])
+            ->toArray();
+    }
+
+    /**
+     * Existing schedule rows used to prefill the edit matrix.
+     *
+     * @return array<int, array{security_id: int, date: string, shift_id: int|null, security_post_id: int|null}>
+     */
+    private function periodScheduleRows(SchedulePeriod $period): array
+    {
+        return $period->schedules()
+            ->get(['security_id', 'date', 'shift_id', 'security_post_id'])
+            ->map(fn (Schedule $schedule) => [
+                'security_id' => (int) $schedule->security_id,
+                'date' => $schedule->date?->toDateString(),
+                'shift_id' => $schedule->shift_id !== null ? (int) $schedule->shift_id : null,
+                'security_post_id' => $schedule->security_post_id !== null ? (int) $schedule->security_post_id : null,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  array<int, int>|null  $scope
+     * @return array<int, array<string, mixed>>
+     */
     private function teamOptions(?array $scope): array
     {
         return SecurityTeam::query()
-            ->when($scope !== null, function ($query) use ($scope) {
-                $query->whereHas('securityPost', fn ($postQuery) => $postQuery->whereIn('unit_id', $scope));
-            })
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
             ->with([
-                'securityPost:id,unit_id',
                 'members.security:id,user_id,full_name,registration_number',
             ])
             ->orderBy('name')
-            ->get(['id', 'security_post_id', 'name', 'code', 'is_active'])
+            ->get(['id', 'unit_id', 'name', 'code', 'is_active'])
             ->map(fn (SecurityTeam $team) => [
                 'value' => $team->id,
-                'label' => $team->code.' — '.$team->name.($team->is_active ? '' : ' (Nonaktif)'),
-                'security_post_id' => $team->security_post_id,
-                'unit_id' => $team->securityPost?->unit_id,
+                'label' => $team->code.' - '.$team->name.($team->is_active ? '' : ' (Nonaktif)'),
+                'unit_id' => $team->unit_id,
                 'is_active' => $team->is_active,
                 'memberships' => $team->members->map(fn ($member) => [
                     'security_id' => $member->security_id,
@@ -1885,7 +2452,10 @@ class SchedulePeriodController extends Controller
         return SchedulePattern::query()
             ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
             ->where('is_active', true)
-            ->with('details.shift:id,name,code,start_time,end_time,end_day_offset,type')
+            ->with([
+                'details.shift:id,name,code,start_time,end_time,end_day_offset,type',
+                'details.securityPost:id,name',
+            ])
             ->orderBy('name')
             ->get(['id', 'unit_id', 'name', 'cycle_length'])
             ->map(fn (SchedulePattern $pattern) => [
@@ -1899,6 +2469,8 @@ class SchedulePeriodController extends Controller
                     'shift_name' => $detail->shift?->name,
                     'shift_code' => $detail->shift?->code,
                     'shift_type' => $detail->shift?->type,
+                    'security_post_id' => $detail->security_post_id !== null ? (int) $detail->security_post_id : null,
+                    'post_name' => $detail->securityPost?->name,
                     'shift_time' => $detail->shift !== null && $detail->shift->type !== Shift::TYPE_DAY_OFF
                         ? substr((string) $detail->shift->start_time, 0, 5).' - '.substr((string) $detail->shift->end_time, 0, 5).($detail->shift->end_day_offset ? ' (+1 hari)' : '')
                         : null,

@@ -9,6 +9,7 @@ import FlashMessage from '@/Components/Admin/FlashMessage.vue';
 import CalendarFilter from './Partials/CalendarFilter.vue';
 import CalendarGrid from './Partials/CalendarGrid.vue';
 import CalendarTable from './Partials/CalendarTable.vue';
+import AdjustScheduleModal from './Partials/AdjustScheduleModal.vue';
 
 const props = defineProps({
     month: { type: String, default: '' },
@@ -23,6 +24,8 @@ const props = defineProps({
     posts: { type: Array, default: () => [] },
     teams: { type: Array, default: () => [] },
     securities: { type: Array, default: () => [] },
+    shiftOptions: { type: Array, default: () => [] },
+    postOptions: { type: Array, default: () => [] },
     filters: { type: Object, default: () => ({}) },
     statusOptions: { type: Array, default: () => [] },
     requires_unit_selection: { type: Boolean, default: false },
@@ -37,6 +40,15 @@ const status = ref(props.filters?.status ?? '');
 const view = ref(props.filters?.view ?? 'calendar');
 
 const selected = ref(null);
+const adjusting = ref(null);
+
+const adjustShiftOptions = computed(() => props.shiftOptions.filter(
+    (option) => Number(option.unit_id) === Number(adjusting.value?.unit_id)
+));
+
+const adjustPostOptions = computed(() => props.postOptions.filter(
+    (option) => Number(option.unit_id) === Number(adjusting.value?.unit_id)
+));
 
 const rowsByDate = computed(() => props.rows.reduce((acc, row) => {
     if (!acc[row.date]) {
@@ -99,6 +111,24 @@ function closeDetail() {
     selected.value = null;
 }
 
+function openAdjust(row) {
+    selected.value = null;
+    adjusting.value = row;
+}
+
+function closeAdjust() {
+    adjusting.value = null;
+}
+
+function onAdjustSaved() {
+    adjusting.value = null;
+    router.reload({
+        only: ['rows', 'legend'],
+        preserveScroll: true,
+        preserveState: true,
+    });
+}
+
 watch(month, scheduleApply);
 watch(unitId, () => {
     postId.value = '';
@@ -136,7 +166,7 @@ watch(view, scheduleApply);
                         href="/admin/schedule-period"
                         class="inline-flex items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs text-gray-700 transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 focus-visible:ring-offset-2"
                     >
-                        Periode Jadwal
+                        Buat Penjadwalan
                     </Link>
                 </template>
             </PageHeader>
@@ -216,7 +246,7 @@ watch(view, scheduleApply);
                     :count="rows.length"
                 />
 
-                <div v-if="!requires_unit_selection && legend.length" class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-gray-100 bg-gray-50/60 px-3 py-2">
+                <!-- <div v-if="!requires_unit_selection && legend.length" class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-gray-100 bg-gray-50/60 px-3 py-2">
                     <span class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Legenda</span>
                     <span v-for="shift in legend" :key="shift.id" class="flex items-center gap-1.5 text-xs text-gray-600">
                         <span class="inline-block h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: shift.color || '#94a3b8' }" />
@@ -229,7 +259,7 @@ watch(view, scheduleApply);
                     <span class="flex items-center gap-1.5 text-xs text-gray-600">
                         <Badge variant="amber">M</Badge> Manual
                     </span>
-                </div>
+                </div> -->
 
                 <template v-if="!requires_unit_selection">
                     <CalendarGrid
@@ -240,7 +270,7 @@ watch(view, scheduleApply);
                         @select="openDetail"
                     />
 
-                    <CalendarTable v-else :rows="rows" @select="openDetail" />
+                    <CalendarTable v-else :rows="rows" @select="openDetail" @adjust="openAdjust" />
 
                     <p v-if="rows.length === 0" class="mt-4 rounded-md border border-dashed border-gray-200 px-4 py-6 text-center text-sm text-gray-500">
                         Tidak ada jadwal pada bulan dan filter yang dipilih.
@@ -313,7 +343,7 @@ watch(view, scheduleApply);
                         Periode sudah selesai. Penyesuaian jadwal tidak tersedia.
                     </p>
                     <span v-else class="text-xs text-gray-500">
-                        Penyesuaian dilakukan di halaman detail periode.
+                        Perubahan akan dicatat sebagai penyesuaian jadwal.
                     </span>
 
                     <div class="flex items-center gap-2">
@@ -324,16 +354,27 @@ watch(view, scheduleApply);
                         >
                             Tutup
                         </button>
-                        <Link
+                        <button
                             v-if="selected.can_edit"
-                            :href="`/admin/schedule-period/${selected.period_id}`"
+                            type="button"
                             class="inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-xs text-white transition hover:bg-blue-700"
+                            @click="openAdjust(selected)"
                         >
                             Sesuaikan Jadwal
-                        </Link>
+                        </button>
                     </div>
                 </div>
             </div>
         </div>
+
+        <AdjustScheduleModal
+            v-if="adjusting"
+            :key="adjusting.id"
+            :row="adjusting"
+            :shift-options="adjustShiftOptions"
+            :post-options="adjustPostOptions"
+            @close="closeAdjust"
+            @saved="onAdjustSaved"
+        />
     </AdminLayout>
 </template>

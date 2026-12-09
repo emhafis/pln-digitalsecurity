@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, ref } from 'vue';
 import { ArrowsUpDownIcon, ArrowUpIcon, ArrowDownIcon, ChevronDownIcon } from '@heroicons/vue/24/outline';
 import SearchInput from '@/Components/Admin/SearchInput.vue';
@@ -9,7 +9,6 @@ import TextInput from '@/Components/Admin/TextInput.vue';
 const search = defineModel({ type: String, default: '' });
 const sort = defineModel('sort', { type: Object, default: () => ({ by: 'start_date', dir: 'desc' }) });
 const unit = defineModel('unit', { type: [String, Number], default: '' });
-const post = defineModel('post', { type: [String, Number], default: '' });
 const team = defineModel('team', { type: [String, Number], default: '' });
 const status = defineModel('status', { type: String, default: '' });
 const startDate = defineModel('startDate', { type: String, default: '' });
@@ -18,14 +17,13 @@ const endDate = defineModel('endDate', { type: String, default: '' });
 const props = defineProps({
     count: { type: Number, default: 0 },
     units: { type: Array, default: () => [] },
-    posts: { type: Array, default: () => [] },
     teams: { type: Array, default: () => [] },
 });
 
 const sortOpen = ref(false);
 
 const attributes = [
-    { value: 'name', label: 'Nama Periode' },
+    { value: 'name', label: 'Nama jadwal' },
     { value: 'unit', label: 'Unit' },
     { value: 'start_date', label: 'Tanggal Mulai' },
     { value: 'end_date', label: 'Tanggal Selesai' },
@@ -40,12 +38,8 @@ const statusOptions = [
     { value: 'completed', label: 'Selesai' },
 ];
 
-const postOptions = computed(() => props.posts.filter(
-    (item) => !unit.value || String(item.unit_id) === String(unit.value)
-));
-
 const teamOptions = computed(() => props.teams.filter(
-    (item) => !post.value || String(item.security_post_id) === String(post.value)
+    (item) => !unit.value || String(item.unit_id) === String(unit.value)
 ));
 
 function toggleSort(value) {
@@ -61,7 +55,7 @@ function toggleSort(value) {
 <template>
     <div class="mb-4 space-y-3">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:flex-wrap">
-            <SearchInput v-model="search" placeholder="Cari nama periode..." />
+            <SearchInput v-model="search" placeholder="Cari nama jadwal..." />
 
             <SearchSelect
                 v-model="unit"
@@ -69,15 +63,6 @@ function toggleSort(value) {
                 placeholder="Semua Unit"
                 none-label="Semua Unit"
                 search-placeholder="Cari unit..."
-                class="sm:w-52"
-            />
-
-            <SearchSelect
-                v-model="post"
-                :options="postOptions"
-                placeholder="Semua Pos"
-                none-label="Semua Pos"
-                search-placeholder="Cari pos..."
                 class="sm:w-52"
             />
 
@@ -131,14 +116,8 @@ function toggleSort(value) {
                             @click="toggleSort(attr.value)"
                         >
                             <span>{{ attr.label }}</span>
-                            <ArrowUpIcon
-                                v-if="sort.by === attr.value && sort.dir === 'asc'"
-                                class="h-4 w-4 shrink-0"
-                            />
-                            <ArrowDownIcon
-                                v-else-if="sort.by === attr.value && sort.dir === 'desc'"
-                                class="h-4 w-4 shrink-0"
-                            />
+                            <ArrowUpIcon v-if="sort.by === attr.value && sort.dir === 'asc'" class="h-4 w-4 shrink-0" />
+                            <ArrowDownIcon v-else-if="sort.by === attr.value && sort.dir === 'desc'" class="h-4 w-4 shrink-0" />
                         </button>
                     </div>
                 </div>
@@ -146,3 +125,4 @@ function toggleSort(value) {
         </div>
     </div>
 </template>
+

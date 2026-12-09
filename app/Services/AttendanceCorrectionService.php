@@ -54,10 +54,14 @@ class AttendanceCorrectionService
                 ]);
             }
 
+            $targetCheckIn = $checkIn ?? $locked->effectiveCheckInAt();
+            $targetCheckOut = $checkOut ?? $locked->effectiveCheckOutAt();
+            $targetStatus = $this->resolveTargetStatus($locked, $status, $targetCheckIn, $targetCheckOut);
+
             $this->assertConsistent(
-                $checkIn ?? $locked->effectiveCheckInAt(),
-                $checkOut ?? $locked->effectiveCheckOutAt(),
-                $this->targetStatus($locked, $status),
+                $targetCheckIn,
+                $targetCheckOut,
+                $targetStatus,
                 $status === null && $checkIn === null && $checkOut === null
             );
 
@@ -101,7 +105,7 @@ class AttendanceCorrectionService
 
             $targetCheckIn = $lockedCorrection->requested_check_in_at ?? $beforeCheckIn;
             $targetCheckOut = $lockedCorrection->requested_check_out_at ?? $beforeCheckOut;
-            $targetStatus = $lockedCorrection->requested_status ?? $this->targetStatus($record, null);
+            $targetStatus = $this->resolveTargetStatus($record, $lockedCorrection->requested_status, $targetCheckIn, $targetCheckOut);
 
             $this->assertConsistent($targetCheckIn, $targetCheckOut, $targetStatus);
 
@@ -208,21 +212,30 @@ class AttendanceCorrectionService
         }
     }
 
-    private function targetStatus(AttendanceRecord $record, ?string $requestedStatus): string
+
+    private function resolveTargetStatus(AttendanceRecord $record, ?string $requestedStatus, ?Carbon $checkIn, ?Carbon $checkOut): string
     {
         if ($requestedStatus !== null) {
             return $requestedStatus;
         }
 
-        $current = $record->effectiveStatus();
-
-        if (! in_array($current, AttendanceRecord::CORRECTABLE_STATUSES, true)) {
-            throw ValidationException::withMessages([
-                'requested_status' => 'Sertakan status hasil koreksi karena status saat ini masih bersifat dinamis.',
-            ]);
+        if ($checkIn !== null && $checkOut !== null) {
+            return AttendanceRecord::STATUS_COMPLETED;
         }
 
-        return $current;
+        if ($checkIn !== null && $checkOut === null) {
+            return AttendanceRecord::STATUS_IN_PROGRESS;
+        }
+
+        $current = $record->effectiveStatus();
+
+        if (in_array($current, AttendanceRecord::CORRECTABLE_STATUSES, true)) {
+            return $current;
+        }
+
+        throw ValidationException::withMessages([
+            'requested_status' => 'Status hasil koreksi tidak dapat ditentukan. Pilih status koreksi secara eksplisit.',
+        ]);
     }
 
     private function toCarbon(mixed $value): ?Carbon

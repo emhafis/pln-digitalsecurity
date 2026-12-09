@@ -112,8 +112,10 @@ class SchedulePeriodControllerTest extends SchedulingTestCase
 
         $period = SchedulePeriod::query()->where('name', 'November 2026')->firstOrFail();
 
-        $response->assertRedirect(route('admin.schedule-period.show', $period->id));
+        $response->assertRedirectContains('/admin/schedule-period/preview/');
         $response->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('schedules', 0);
 
         $this->assertDatabaseHas('schedule_periods', [
             'id' => $period->id,

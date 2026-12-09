@@ -148,11 +148,7 @@ class DashboardController extends Controller
             });
 
         $teamsQuery = SecurityTeam::query()
-            ->whereHas('securityPost', function ($q) use ($scope) {
-                if ($scope !== null) {
-                    $q->whereIn('unit_id', $scope);
-                }
-            });
+            ->when($scope !== null, fn ($q) => $q->whereIn('unit_id', $scope));
 
         $postsQuery = SecurityPost::query()
             ->when($scope !== null, fn ($q) => $q->whereIn('unit_id', $scope));
@@ -429,7 +425,7 @@ class DashboardController extends Controller
                     'id' => $schedule->id,
                     'security_name' => $schedule->security?->full_name,
                     'registration_number' => $schedule->security?->registration_number,
-                    'team_name' => $period?->securityTeam?->name,
+                    'team_name' => $period?->securityTeam?->name ?? $period?->security_team_name,
                     'team_code' => $period?->securityTeam?->code,
                     'shift_name' => $schedule->shift?->name,
                     'shift_code' => $schedule->shift?->code,

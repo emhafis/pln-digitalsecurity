@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\PatrolSession;
+use App\Models\PatrolSessionMember;
 use App\Models\Schedule;
 use App\Models\SchedulePeriod;
 use App\Models\Security;
@@ -84,6 +86,8 @@ class ScheduleCalendarController extends Controller
                 'posts' => [],
                 'teams' => [],
                 'securities' => [],
+                'shiftOptions' => [],
+                'postOptions' => [],
                 'filters' => [
                     'month' => $month,
                     'unit_id' => '',
@@ -107,26 +111,23 @@ class ScheduleCalendarController extends Controller
             ->with([
                 'security:id,user_id,full_name,registration_number',
                 'shift:id,unit_id,name,code,type,start_time,end_time,end_day_offset,color,is_active',
-                'schedulePeriod:id,unit_id,security_post_id,security_team_id,name,status',
+                'securityPost:id,unit_id,post_code,name',
+                'schedulePeriod:id,unit_id,security_post_id,security_team_id,name,status,method',
                 'schedulePeriod.unit:id,unit_name',
                 'schedulePeriod.securityPost:id,unit_id,post_code,name',
-                'schedulePeriod.securityTeam:id,security_post_id,code,name',
+                'schedulePeriod.securityTeam:id,code,name',
                 'updater:id,name',
             ])
             ->whereDate('schedules.date', '>=', $monthStart->toDateString())
             ->whereDate('schedules.date', '<=', $monthEnd->toDateString());
 
-        $query->whereHas('schedulePeriod', function ($periodQuery) use ($scope, $filterUnitId, $filterPostId, $filterTeamId, $status) {
+        $query->whereHas('schedulePeriod', function ($periodQuery) use ($scope, $filterUnitId, $filterTeamId, $status) {
             if ($scope !== null) {
                 $periodQuery->whereIn('unit_id', $scope);
             }
 
             if ($filterUnitId !== null) {
                 $periodQuery->where('unit_id', $filterUnitId);
-            }
-
-            if ($filterPostId !== null) {
-                $periodQuery->where('security_post_id', $filterPostId);
             }
 
             if ($filterTeamId !== null) {
@@ -138,6 +139,16 @@ class ScheduleCalendarController extends Controller
             }
         });
 
+        if ($filterPostId !== null) {
+            $query->where(function ($postQuery) use ($filterPostId) {
+                $postQuery->where('schedules.security_post_id', $filterPostId)
+                    ->orWhere(function ($legacy) use ($filterPostId) {
+                        $legacy->whereNull('schedules.security_post_id')
+                            ->whereHas('schedulePeriod', fn ($periodQuery) => $periodQuery->where('security_post_id', $filterPostId));
+                    });
+            });
+        }
+
         if ($filterSecurityId !== null) {
             $query->where('schedules.security_id', $filterSecurityId);
         }
@@ -147,8 +158,26 @@ class ScheduleCalendarController extends Controller
             ->orderBy('schedules.security_id')
             ->get();
 
+        $patrolActivityScheduleIds = PatrolSessionMember::query()
+            ->whereIn('schedule_id', $schedules->pluck('id')->filter()->all())
+            ->whereHas('patrolSession', function ($sessionQuery) {
+                $sessionQuery->whereNotNull('started_at')
+                    ->orWhereNotNull('ended_at')
+                    ->orWhereIn('status', [
+                        PatrolSession::STATUS_ACTIVE,
+                        PatrolSession::STATUS_COMPLETED,
+                        PatrolSession::STATUS_INCOMPLETE,
+                    ])
+                    ->orWhereHas('scans')
+                    ->orWhereHas('scans.photos');
+            })
+            ->pluck('schedule_id')
+            ->map(fn ($id) => (int) $id)
+            ->flip()
+            ->all();
+
         $rows = $schedules
-            ->map(fn (Schedule $schedule) => $this->row($schedule))
+            ->map(fn (Schedule $schedule) => $this->row($schedule, isset($patrolActivityScheduleIds[(int) $schedule->id])))
             ->values()
             ->all();
 
@@ -165,6 +194,8 @@ class ScheduleCalendarController extends Controller
             'posts' => $this->posts($scope, $filterUnitId),
             'teams' => $this->teams($scope, $filterPostId, $filterUnitId),
             'securities' => $this->securities($scope, $filterUnitId, $filterPostId, $filterTeamId),
+            'shiftOptions' => $this->shiftOptions($scope, $filterUnitId),
+            'postOptions' => $this->postOptions($scope, $filterUnitId),
             'filters' => [
                 'month' => $month,
                 'unit_id' => $filterUnitId ?? '',
@@ -187,7 +218,7 @@ class ScheduleCalendarController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function row(Schedule $schedule): array
+    private function row(Schedule $schedule, bool $hasPatrolActivity = false): array
     {
         $period = $schedule->schedulePeriod;
         $shift = $schedule->shift;
@@ -207,6 +238,9 @@ class ScheduleCalendarController extends Controller
             'shift_time' => $this->shiftTime($shift),
             'end_day_offset' => (int) ($shift?->end_day_offset ?? 0),
             'is_off' => $this->isOffShift($shift),
+            'security_post_id' => $schedule->security_post_id,
+            'is_manual' => ($period?->method ?? SchedulePeriod::METHOD_ROTATION) === SchedulePeriod::METHOD_MANUAL,
+            'has_patrol_activity' => $hasPatrolActivity,
             'source' => $schedule->source,
             'notes' => $schedule->notes,
             'updated_by_name' => $schedule->updater?->name,
@@ -217,8 +251,8 @@ class ScheduleCalendarController extends Controller
             'period_status_label' => $period ? $this->statusLabel($period->status) : null,
             'unit_id' => $period?->unit_id,
             'unit_name' => $period?->unit?->unit_name,
-            'post_name' => $period?->securityPost?->name,
-            'team_name' => $period?->securityTeam?->name,
+            'post_name' => $schedule->securityPost?->name ?? $period?->securityPost?->name,
+            'team_name' => $period?->securityTeam?->name ?? $period?->security_team_name,
             'can_edit' => $period !== null && $period->status !== SchedulePeriod::STATUS_COMPLETED,
         ];
     }
@@ -365,17 +399,13 @@ class ScheduleCalendarController extends Controller
             return null;
         }
 
-        $team = SecurityTeam::query()->with('securityPost:id,unit_id')->find($teamId);
+        $team = SecurityTeam::query()->find($teamId, ['id', 'unit_id']);
 
-        if ($team === null || $team->securityPost === null) {
+        if ($team === null) {
             return null;
         }
 
-        if ($scope !== null && ! in_array((int) $team->securityPost->unit_id, $scope, true)) {
-            return null;
-        }
-
-        if ($postId !== null && (int) $team->security_post_id !== $postId) {
+        if ($scope !== null && ! in_array((int) $team->unit_id, $scope, true)) {
             return null;
         }
 
@@ -466,26 +496,61 @@ class ScheduleCalendarController extends Controller
 
     /**
      * @param  array<int, int>|null  $scope
+     * @return array<int, array{value: int, label: string, type: string|null, name: string, unit_id: int}>
+     */
+    private function shiftOptions(?array $scope, ?int $unitId): array
+    {
+        return Shift::query()
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
+            ->when($unitId !== null, fn ($query) => $query->where('unit_id', $unitId))
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'unit_id', 'name', 'code', 'type', 'start_time', 'end_time', 'end_day_offset'])
+            ->map(fn (Shift $shift) => [
+                'value' => $shift->id,
+                'label' => $shift->name.($this->shiftTime($shift) ? ' ('.$this->shiftTime($shift).')' : ''),
+                'type' => $shift->type,
+                'name' => $shift->name,
+                'unit_id' => $shift->unit_id,
+            ])
+            ->toArray();
+    }
+
+    /**
+     * @param  array<int, int>|null  $scope
+     * @return array<int, array{value: int, label: string, post_code: string|null, unit_id: int}>
+     */
+    private function postOptions(?array $scope, ?int $unitId): array
+    {
+        return SecurityPost::query()
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
+            ->when($unitId !== null, fn ($query) => $query->where('unit_id', $unitId))
+            ->orderBy('name')
+            ->get(['id', 'unit_id', 'post_code', 'name'])
+            ->map(fn (SecurityPost $post) => [
+                'value' => $post->id,
+                'label' => $post->name,
+                'post_code' => $post->post_code,
+                'unit_id' => $post->unit_id,
+            ])
+            ->toArray();
+    }
+
+    /**
+     * @param  array<int, int>|null  $scope
      * @return array<int, array{value: int, label: string, security_post_id: int, unit_id: int|null}>
      */
     private function teams(?array $scope, ?int $postId, ?int $unitId): array
     {
         return SecurityTeam::query()
-            ->when($scope !== null, function ($query) use ($scope) {
-                $query->whereHas('securityPost', fn ($postQuery) => $postQuery->whereIn('unit_id', $scope));
-            })
-            ->when($postId !== null, fn ($query) => $query->where('security_post_id', $postId))
-            ->when($postId === null && $unitId !== null, function ($query) use ($unitId) {
-                $query->whereHas('securityPost', fn ($postQuery) => $postQuery->where('unit_id', $unitId));
-            })
-            ->with('securityPost:id,unit_id')
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
+            ->when($unitId !== null, fn ($query) => $query->where('unit_id', $unitId))
             ->orderBy('name')
-            ->get(['id', 'security_post_id', 'name', 'code'])
+            ->get(['id', 'unit_id', 'name', 'code'])
             ->map(fn (SecurityTeam $team) => [
                 'value' => $team->id,
-                'label' => $team->code.' — '.$team->name,
-                'security_post_id' => $team->security_post_id,
-                'unit_id' => $team->securityPost?->unit_id,
+                'label' => $team->code.' - '.$team->name,
+                'unit_id' => $team->unit_id,
             ])
             ->toArray();
     }

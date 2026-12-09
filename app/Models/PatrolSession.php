@@ -25,6 +25,7 @@ class PatrolSession extends Model
         'schedule_period_id',
         'security_team_id',
         'security_post_id',
+        'security_post_id_key',
         'unit_id',
         'shift_id',
         'work_date',

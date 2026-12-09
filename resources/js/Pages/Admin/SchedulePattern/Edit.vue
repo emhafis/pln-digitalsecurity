@@ -11,6 +11,7 @@ const props = defineProps({
     pattern: { type: Object, required: true },
     units: { type: Array, default: () => [] },
     shifts: { type: Array, default: () => [] },
+    posts: { type: Array, default: () => [] },
 });
 
 const detailsByDay = new Map(
@@ -58,6 +59,7 @@ function submit() {
                     :form="form"
                     :units="units"
                     :shifts="shifts"
+                    :posts="posts"
                     :is-used="Boolean(pattern.is_used)"
                     :period-members-count="pattern.period_members_count ?? 0"
                     :schedules-count="pattern.schedules_count ?? 0"

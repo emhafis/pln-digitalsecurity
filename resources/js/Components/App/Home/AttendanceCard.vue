@@ -162,16 +162,20 @@ const action = computed(() => {
         const outClose = toDate(win?.check_out_closes_at);
         const current = now.value;
 
-        if (outOpen && outClose && current >= outOpen && current <= outClose) {
-            return { type: 'button', label: 'Absen Keluar' };
-        }
-
         if (outOpen && current < outOpen) {
             return { type: 'info', text: `Absen keluar dibuka pukul ${win?.check_out_opens_label || '-'}.` };
         }
 
         if (outClose && current > outClose) {
             return { type: 'info', text: 'Batas waktu absen keluar telah berakhir. Silakan ajukan koreksi jika diperlukan.' };
+        }
+
+        if (outOpen && current >= outOpen && (!outClose || current <= outClose)) {
+            return { type: 'button', label: 'Absen Keluar' };
+        }
+
+        if (!outOpen && (!outClose || current <= outClose)) {
+            return { type: 'button', label: 'Absen Keluar' };
         }
 
         return { type: 'info', text: status === 'overdue_checkout' ? 'Anda belum absen keluar. Segera lakukan absen keluar.' : 'Anda sedang bertugas.' };

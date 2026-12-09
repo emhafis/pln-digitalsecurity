@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import Button from '@/Components/Admin/Button.vue';
 import InputError from '@/Components/Admin/InputError.vue';
 import InputLabel from '@/Components/Admin/InputLabel.vue';
@@ -32,7 +32,7 @@ const emit = defineEmits(['close', 'confirm', 'update:password']);
         >
             <div class="flex items-start justify-between gap-4 border-b border-gray-200 px-4 py-3 sm:px-5">
                 <div>
-                    <h3 id="delete-period-title" class="text-sm font-semibold text-gray-800">Hapus Periode Jadwal</h3>
+                    <h3 id="delete-period-title" class="text-sm font-semibold text-gray-800">Hapus Penjadwalan</h3>
                     <p class="mt-0.5 text-xs text-gray-500">
                         Tindakan permanen. Data terkait dalam cakupan periode akan dihapus.
                     </p>
@@ -123,3 +123,4 @@ const emit = defineEmits(['close', 'confirm', 'update:password']);
         </div>
     </div>
 </template>
+

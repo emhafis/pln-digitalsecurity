@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\SchedulePattern;
+use App\Models\SecurityPost;
 use App\Models\Shift;
 use App\Models\Unit;
 use App\Services\ActivityLogService;
@@ -106,6 +107,7 @@ class SchedulePatternController extends Controller
         return Inertia::render('Admin/SchedulePattern/Create', [
             'units' => $this->units($scope),
             'shifts' => $this->shiftOptions($scope),
+            'posts' => $this->postOptions($scope),
         ]);
     }
 
@@ -175,7 +177,7 @@ class SchedulePatternController extends Controller
     public function show(Request $request, int $id): Response
     {
         $pattern = SchedulePattern::query()
-            ->with(['unit', 'details.shift'])
+            ->with(['unit', 'details.shift', 'details.securityPost'])
             ->withCount(['schedulePeriodMembers', 'schedules'])
             ->findOrFail($id);
 
@@ -192,7 +194,7 @@ class SchedulePatternController extends Controller
     public function edit(Request $request, int $id): Response
     {
         $pattern = SchedulePattern::query()
-            ->with(['unit', 'details.shift'])
+            ->with(['unit', 'details.shift', 'details.securityPost'])
             ->withCount(['schedulePeriodMembers', 'schedules'])
             ->findOrFail($id);
 
@@ -204,6 +206,7 @@ class SchedulePatternController extends Controller
             'pattern' => $this->transform($pattern),
             'units' => $this->units($scope),
             'shifts' => $this->shiftOptions($scope),
+            'posts' => $this->postOptions($scope),
         ]);
     }
 
@@ -348,7 +351,7 @@ class SchedulePatternController extends Controller
     /**
      * Validate the complete ordered cycle details.
      *
-     * @return array<int, array{day_order: int, shift_id: int}>
+     * @return array<int, array{day_order: int, shift_id: int, security_post_id: int|null}>
      */
     private function validateDetails(Request $request, int $unitId, int $cycleLength): array
     {
@@ -374,23 +377,49 @@ class SchedulePatternController extends Controller
                     fn ($query) => $query->where('unit_id', $unitId)->where('is_active', true)
                 ),
             ];
+            $rules["details.{$index}.security_post_id"] = [
+                'nullable',
+                'integer',
+                Rule::exists('security_posts', 'id')->where(
+                    fn ($query) => $query->where('unit_id', $unitId)
+                ),
+            ];
 
             $messages["details.{$index}.day_order.required"] = "Urutan hari ke-{$day} wajib diisi.";
             $messages["details.{$index}.day_order.in"] = "Urutan hari ke-{$day} tidak valid atau duplikat.";
             $messages["details.{$index}.shift_id.required"] = "Shift untuk hari ke-{$day} wajib dipilih.";
             $messages["details.{$index}.shift_id.exists"] = "Shift untuk hari ke-{$day} harus shift aktif dari unit yang sama.";
+            $messages["details.{$index}.security_post_id.exists"] = "Pos jaga untuk hari ke-{$day} harus berasal dari unit yang sama.";
         }
 
         $validated = $request->validate($rules, $messages);
+
+        $shiftTypes = Shift::query()
+            ->where('unit_id', $unitId)
+            ->get(['id', 'type'])
+            ->keyBy('id');
 
         $result = [];
 
         for ($day = 1; $day <= $cycleLength; $day++) {
             $index = $day - 1;
+            $shiftId = (int) $validated['details'][$index]['shift_id'];
+            $postId = $validated['details'][$index]['security_post_id'] ?? null;
+            $postId = $postId === '' || $postId === null ? null : (int) $postId;
+            $shift = $shiftTypes->get($shiftId);
+
+            if ($shift !== null && $shift->isDayOff()) {
+                $postId = null;
+            } elseif ($postId === null) {
+                throw ValidationException::withMessages([
+                    "details.{$index}.security_post_id" => "Pos jaga untuk hari ke-{$day} wajib dipilih untuk shift kerja.",
+                ]);
+            }
 
             $result[] = [
                 'day_order' => $day,
-                'shift_id' => (int) $validated['details'][$index]['shift_id'],
+                'shift_id' => $shiftId,
+                'security_post_id' => $postId,
             ];
         }
 
@@ -524,6 +553,9 @@ class SchedulePatternController extends Controller
                     (int) ($detail->shift?->end_day_offset ?? 0)
                 ),
                 'shift_is_active' => (bool) $detail->shift?->is_active,
+                'security_post_id' => $detail->security_post_id,
+                'post_name' => $detail->securityPost?->name,
+                'post_code' => $detail->securityPost?->post_code,
             ])->values(),
             'created_at' => AttendanceClock::formatWib($pattern->created_at),
             'updated_at' => AttendanceClock::formatWib($pattern->updated_at),
@@ -567,18 +599,41 @@ class SchedulePatternController extends Controller
             ->where('is_active', true)
             ->orderBy('unit_id')
             ->orderBy('code')
-            ->get(['id', 'unit_id', 'name', 'code', 'start_time', 'end_time', 'end_day_offset'])
+            ->get(['id', 'unit_id', 'name', 'code', 'start_time', 'end_time', 'end_day_offset', 'type'])
             ->map(fn (Shift $shift) => [
                 'id' => $shift->id,
                 'unit_id' => $shift->unit_id,
                 'name' => $shift->name,
                 'code' => $shift->code,
+                'type' => $shift->type,
+                'is_day_off' => $shift->isDayOff(),
                 'label' => $shift->code.' — '.$shift->name,
                 'time_label' => $this->timeRange(
                     $shift->start_time,
                     $shift->end_time,
                     (int) $shift->end_day_offset
                 ),
+            ])
+            ->toArray();
+    }
+
+    /**
+     * @param  array<int, int>|null  $scope
+     * @return array<int, array<string, mixed>>
+     */
+    private function postOptions(?array $scope): array
+    {
+        return SecurityPost::query()
+            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
+            ->orderBy('unit_id')
+            ->orderBy('name')
+            ->get(['id', 'unit_id', 'name', 'post_code'])
+            ->map(fn (SecurityPost $post) => [
+                'id' => $post->id,
+                'unit_id' => $post->unit_id,
+                'name' => $post->name,
+                'post_code' => $post->post_code,
+                'label' => ($post->post_code ? $post->post_code.' - ' : '').$post->name,
             ])
             ->toArray();
     }

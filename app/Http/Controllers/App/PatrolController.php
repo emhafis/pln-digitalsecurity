@@ -276,9 +276,70 @@ class PatrolController extends Controller
                 'start' => route('app.patrol.start', $patrolSession),
                 'preview' => route('app.patrol.preview', $patrolSession),
                 'submit' => route('app.patrol.scan', $patrolSession),
+                'complete' => route('app.patrol.complete', $patrolSession),
             ],
             'max_photos' => PatrolSessionOperationService::MAX_INCIDENT_PHOTOS,
         ]);
+    }
+
+    public function complete(Request $request, PatrolSession $patrolSession, PatrolSessionOperationService $service): RedirectResponse|JsonResponse
+    {
+        $wantsJson = $request->expectsJson() || $request->ajax();
+
+        try {
+            $security = $this->resolveSecurity($request);
+            $result = $service->complete($patrolSession, $security);
+            $session = $result['session'];
+
+            $payload = [
+                'message' => 'Sesi patroli selesai.',
+                'session' => [
+                    'id' => $session->id,
+                    'status' => $session->status,
+                    'ended_at' => $session->ended_at?->toIso8601String(),
+                ],
+                'closed' => true,
+            ];
+
+            if ($wantsJson) {
+                return response()->json($payload);
+            }
+
+            return redirect()->route('app.patrol.show', $patrolSession)->with('success', $payload['message']);
+        } catch (ValidationException $e) {
+            $message = collect($e->errors())->flatten()->filter()->implode(' ');
+            if ($message === '') {
+                $message = 'Sesi patroli tidak dapat diselesaikan.';
+            }
+
+            if ($wantsJson) {
+                return response()->json([
+                    'message' => $message,
+                    'errors' => $e->errors(),
+                ], $e->status);
+            }
+
+            throw $e;
+        } catch (HttpExceptionInterface $e) {
+            $status = $e->getStatusCode();
+            $message = $e->getMessage() ?: 'Sesi patroli tidak dapat diselesaikan.';
+
+            if ($wantsJson) {
+                return response()->json(['message' => $message], $status);
+            }
+
+            throw $e;
+        } catch (Throwable $e) {
+            report($e);
+
+            $message = 'Terjadi kesalahan saat menyelesaikan sesi patroli. Coba lagi beberapa saat.';
+
+            if ($wantsJson) {
+                return response()->json(['message' => $message], 500);
+            }
+
+            return redirect()->back()->with('error', $message);
+        }
     }
 
     public function start(Request $request, PatrolSession $patrolSession, PatrolSessionOperationService $service): RedirectResponse|JsonResponse
@@ -372,6 +433,18 @@ class PatrolController extends Controller
         }
     }
 
+    private function distanceMeters(?float $lat1, ?float $lng1, ?float $lat2, ?float $lng2): ?float
+    {
+        if ($lat1 === null || $lng1 === null || $lat2 === null || $lng2 === null) {
+            return null;
+        }
+        $earth = 6371000;
+        $lat1r = deg2rad($lat1); $lat2r = deg2rad($lat2);
+        $dLat = deg2rad($lat2 - $lat1); $dLng = deg2rad($lng2 - $lng1);
+        $a = sin($dLat / 2) ** 2 + cos($lat1r) * cos($lat2r) * sin($dLng / 2) ** 2;
+        return round($earth * 2 * atan2(sqrt($a), sqrt(1 - $a)), 2);
+    }
+
     public function scan(Request $request, PatrolSession $patrolSession, PatrolSessionOperationService $service): RedirectResponse|JsonResponse
     {
         $validated = $request->validate([
@@ -425,9 +498,15 @@ class PatrolController extends Controller
             $totalScans = (int) $session->scans()->count();
             $pointScanCount = (int) $session->scans()->where('patrol_point_id', $scan->patrol_point_id)->count();
 
-            $message = $result['completed']
-                ? 'Scan berhasil. Sesi patroli selesai.'
-                : ($result['idempotent'] ? 'Scan sudah tercatat sebelumnya.' : 'Scan berhasil dicatat.');
+            $message = $result['idempotent'] ? 'Scan sudah tercatat sebelumnya.' : 'Scan berhasil dicatat.';
+
+            $session->loadMissing('securityPost:id,latitude,longitude,name');
+            $distanceMeters = $this->distanceMeters(
+                $scan->latitude !== null ? (float) $scan->latitude : null,
+                $scan->longitude !== null ? (float) $scan->longitude : null,
+                $session->securityPost?->latitude !== null ? (float) $session->securityPost->latitude : null,
+                $session->securityPost?->longitude !== null ? (float) $session->securityPost->longitude : null,
+            );
 
             $payload = [
                 'message' => $message,
@@ -440,6 +519,8 @@ class PatrolController extends Controller
                     'incident_description' => $scan->incident_description,
                     'photos' => $photosPayload,
                     'point_scan_count' => $pointScanCount,
+                    'distance_meters' => $distanceMeters,
+                    'distance_label' => $distanceMeters === null ? 'Jarak tidak tersedia' : (string) $distanceMeters . ' m dari pos',
                 ],
                 'session' => [
                     'id' => $session->id,

@@ -24,6 +24,7 @@ const sessionState = ref({ ...props.session });
 const pointList = ref(props.points.map((p) => ({ ...p })));
 const lastScan = ref(props.last_scan ? { ...props.last_scan } : null);
 const starting = ref(false);
+const completing = ref(false);
 const feedback = ref({ type: '', message: '' });
 const expanded = ref({});
 
@@ -50,6 +51,7 @@ const totalScans = computed(() => {
     return pointList.value.reduce((a, p) => a + (p.scan_count || 0), 0);
 });
 const progress = computed(() => (requiredCount.value > 0 ? Math.round((fulfilledCount.value / requiredCount.value) * 100) : (sessionState.value.progress || 0)));
+const canComplete = computed(() => isActive.value && requiredCount.value > 0 && fulfilledCount.value >= requiredCount.value && !completing.value);
 
 function setFeedback(type, message) {
     feedback.value = { type, message };
@@ -116,6 +118,26 @@ async function startSession() {
     }
 }
 
+async function completeSession() {
+    if (!canComplete.value) return;
+    if (!window.confirm('Selesaikan sesi patroli ini? Setelah diselesaikan, scan tidak dapat ditambahkan lagi.')) return;
+    completing.value = true;
+    setFeedback('', '');
+    try {
+        const { data } = await window.axios.post(`/app/patrol/${sessionState.value.id}/complete`, {}, {
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        if (data?.session) {
+            sessionState.value = { ...sessionState.value, status: data.session.status ?? sessionState.value.status, ended_at: data.session.ended_at ?? sessionState.value.ended_at };
+        }
+        setFeedback('success', data?.message || 'Sesi patroli selesai.');
+    } catch (err) {
+        setFeedback('error', extractError(err, 'Gagal menyelesaikan sesi patroli.'));
+    } finally {
+        completing.value = false;
+    }
+}
+
 function togglePoint(id) {
     expanded.value = { ...expanded.value, [id]: !expanded.value[id] };
 }
@@ -179,12 +201,17 @@ function goScan() {
                     </button>
                 </section>
 
-                <section v-if="isActive" class="rounded-xl border border-[#BFE9E6] bg-[#F4FBFA] p-4">
-                    <p class="text-sm text-[#263746]">Sesi aktif. Titik yang sudah terpenuhi tetap dapat dipindai kembali untuk menambah aktivitas.</p>
-                    <button type="button" class="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#38BDB5] px-4 py-3 text-sm font-semibold text-white active:bg-[#2fa8a1]" @click="goScan">
+                <section v-if="isActive" class="rounded-xl border border-[#BFE9E6] bg-[#F4FBFA] p-4 space-y-2">
+                    <p class="text-sm text-[#263746]">Sesi aktif. Titik yang sudah terpenuhi tetap dapat dipindai kembali untuk menambah aktivitas. Sesi tidak selesai otomatis.</p>
+                    <button type="button" class="mt-1 flex w-full items-center justify-center gap-2 rounded-lg bg-[#38BDB5] px-4 py-3 text-sm font-semibold text-white active:bg-[#2fa8a1]" @click="goScan">
                         <QrCodeIcon class="h-5 w-5" />
                         Scan Titik Patroli
                     </button>
+                    <button type="button" class="flex w-full items-center justify-center rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50" :disabled="!canComplete" @click="completeSession">
+                        {{ completing ? 'Menyelesaikan...' : 'Selesaikan Sesi Patroli' }}
+                    </button>
+                    <p v-if="requiredCount > 0 && fulfilledCount < requiredCount" class="text-xs text-amber-700">Sesi baru bisa diselesaikan setelah semua titik wajib terpenuhi ({{ fulfilledCount }}/{{ requiredCount }}).</p>
+                    <p v-else class="text-xs text-emerald-700">Semua titik wajib sudah terpenuhi. Anda masih bisa menambah scan, atau selesaikan sesi jika patroli sudah cukup.</p>
                 </section>
 
                 <section v-if="isCompleted" class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
@@ -192,7 +219,7 @@ function goScan() {
                         <CheckCircleIcon class="h-6 w-6" />
                         <p class="text-sm font-semibold">Patroli selesai</p>
                     </div>
-                    <p class="mt-2 text-sm text-emerald-800">Seluruh {{ requiredCount }} titik wajib unik telah memiliki minimal satu scan berhasil.</p>
+                    <p class="mt-2 text-sm text-emerald-800">Sesi telah diselesaikan. Titik terpenuhi: {{ fulfilledCount }}/{{ requiredCount }} (unik). Total aktivitas scan: {{ totalScans }}.</p>
                     <p v-if="sessionState.started_at" class="mt-1 text-xs text-emerald-700">Mulai: {{ formatIso(sessionState.started_at) }}</p>
                     <p v-if="sessionState.ended_at" class="mt-0.5 text-xs text-emerald-700">Selesai: {{ formatIso(sessionState.ended_at) }}</p>
                 </section>

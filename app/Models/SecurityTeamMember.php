@@ -13,6 +13,8 @@ class SecurityTeamMember extends Model
 
     protected $fillable = [
         'security_team_id',
+        'team_name',
+        'team_code',
         'security_id',
         'joined_at',
         'left_at',

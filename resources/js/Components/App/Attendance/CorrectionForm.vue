@@ -282,6 +282,9 @@ const correctionStatusLabel = computed(() => {
 
                 <p v-if="form.errors.correction" class="text-xs text-[#DC5555]">{{ form.errors.correction }}</p>
                 <p v-if="form.errors.attendance" class="text-xs text-[#DC5555]">{{ form.errors.attendance }}</p>
+                <p v-if="form.errors.requested_status && !showStatus" class="text-xs text-[#DC5555]">{{ form.errors.requested_status }}</p>
+                <p v-if="form.errors.requested_check_in_at && !showCheckIn" class="text-xs text-[#DC5555]">{{ form.errors.requested_check_in_at }}</p>
+                <p v-if="form.errors.requested_check_out_at && !showCheckOut" class="text-xs text-[#DC5555]">{{ form.errors.requested_check_out_at }}</p>
 
                 <button
                     type="submit"

@@ -197,7 +197,8 @@ class PatrolSessionOperationService
 
     /**
      * Persist inspection result after explicit confirmation. Re-validates everything atomically.
-     * PATROL-14: multi-scan per titik, progres by unique fulfilled points, idempotency-key guard.
+     * Multi-scan per titik: progres by unique fulfilled points, idempotency-key guard.
+     * Session is NOT auto-completed when all points are fulfilled; closing is explicit.
      *
      * @param  array<string, mixed>  $payload
      * @param  array<int, UploadedFile>|null  $photos
@@ -295,12 +296,10 @@ class PatrolSessionOperationService
                     ]);
                 }
 
-                $completed = $this->completeIfFinished($locked, $now);
-
                 return [
                     'scan' => $scan->load('photos'),
                     'session' => $locked->refresh(),
-                    'completed' => $completed,
+                    'completed' => false,
                     'idempotent' => false,
                 ];
             }, 3);
@@ -541,32 +540,51 @@ if ($path && Storage::disk('public')->exists($path)) {
     }
 
     /**
-     * PATROL-14: selesai jika semua titik wajib unik memiliki >=1 scan (berdasarkan state DB terbaru).
-     * Sesi tanpa titik wajib tidak pernah auto-complete.
+     * Explicitly close an active session.
+     * Completion means the session is finished by the team; it is allowed after all
+     * required unique points are fulfilled. Scans remain allowed while ACTIVE.
+     *
+     * @return array{session: PatrolSession, closed_now: bool}
      */
-    private function completeIfFinished(PatrolSession $session, ?Carbon $now = null): bool
+    public function complete(PatrolSession $session, Security $security, ?Carbon $now = null): array
     {
         $now ??= now();
 
-        $required = (int) $session->points()->count();
-        if ($required <= 0) {
-            return false;
-        }
+        return DB::transaction(function () use ($session, $security, $now) {
+            $locked = PatrolSession::query()
+                ->whereKey($session->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $fulfilled = (int) $session->scans()
-            ->distinct()
-            ->count('patrol_point_id');
+            $this->assertMember($locked, $security);
 
-        if ($fulfilled >= $required) {
-            $session->forceFill([
+            if (in_array($locked->status, [PatrolSession::STATUS_COMPLETED, PatrolSession::STATUS_INCOMPLETE, PatrolSession::STATUS_NOT_STARTED], true)) {
+                throw ValidationException::withMessages([
+                    'patrol' => 'Sesi patroli sudah ditutup dan tidak dapat diubah.',
+                ]);
+            }
+
+            if ($locked->status !== PatrolSession::STATUS_ACTIVE) {
+                throw ValidationException::withMessages([
+                    'patrol' => 'Sesi patroli belum dimulai.',
+                ]);
+            }
+
+            $required = (int) $locked->points()->count();
+            $fulfilled = (int) $locked->scans()->distinct()->count('patrol_point_id');
+            if ($required <= 0 || $fulfilled < $required) {
+                throw ValidationException::withMessages([
+                    'patrol' => 'Sesi hanya dapat diselesaikan setelah seluruh titik wajib terpenuhi.',
+                ]);
+            }
+
+            $locked->forceFill([
                 'status' => PatrolSession::STATUS_COMPLETED,
-                'ended_at' => $session->ended_at ?? $now,
+                'ended_at' => $locked->ended_at ?? $now,
             ])->save();
 
-            return true;
-        }
-
-        return false;
+            return ['session' => $locked->refresh(), 'closed_now' => true];
+        }, 3);
     }
 
     private function assertMember(PatrolSession $session, Security $security): void

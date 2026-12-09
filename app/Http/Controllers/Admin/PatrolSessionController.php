@@ -456,18 +456,15 @@ class PatrolSessionController extends Controller
             return null;
         }
         $id = (int) $raw;
-        $team = SecurityTeam::query()->with('securityPost:id,unit_id')->find($id);
-        if ($team === null || $team->securityPost === null) {
+        $team = SecurityTeam::query()->find($id, ['id', 'unit_id']);
+        if ($team === null) {
             return null;
         }
-        $teamUnitId = (int) $team->securityPost->unit_id;
+        $teamUnitId = (int) $team->unit_id;
         if ($scope !== null && ! in_array($teamUnitId, $scope, true)) {
             return null;
         }
         if ($unitId !== null && $teamUnitId !== $unitId) {
-            return null;
-        }
-        if ($postId !== null && (int) $team->security_post_id !== $postId) {
             return null;
         }
 
@@ -512,17 +509,14 @@ class PatrolSessionController extends Controller
     private function filterTeams(?array $scope, ?int $unitId, ?int $postId): array
     {
         return SecurityTeam::query()
-            ->with('securityPost:id,unit_id')
-            ->when($scope !== null, fn ($q) => $q->whereHas('securityPost', fn ($p) => $p->whereIn('unit_id', $scope)))
-            ->when($unitId !== null, fn ($q) => $q->whereHas('securityPost', fn ($p) => $p->where('unit_id', $unitId)))
-            ->when($postId !== null, fn ($q) => $q->where('security_post_id', $postId))
+            ->when($scope !== null, fn ($q) => $q->whereIn('unit_id', $scope))
+            ->when($unitId !== null, fn ($q) => $q->where('unit_id', $unitId))
             ->orderBy('name')
-            ->get(['id', 'name', 'security_post_id'])
+            ->get(['id', 'name', 'unit_id'])
             ->map(fn (SecurityTeam $team) => [
                 'value' => $team->id,
                 'label' => $team->name,
-                'security_post_id' => $team->security_post_id,
-                'unit_id' => $team->securityPost?->unit_id,
+                'unit_id' => $team->unit_id,
             ])->values()->toArray();
     }
 
