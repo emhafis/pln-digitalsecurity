@@ -27,7 +27,7 @@ const form = useForm({
     name: '',
     start_date: props.filters.start_date || '',
     end_date: '',
-    status: 'draft',
+    status: 'active',
     members: [],
 });
 
@@ -75,8 +75,7 @@ function submit() {
 
                 <div class="mt-5 flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
                     <p class="text-xs text-gray-500">
-                        Jadwal belum disimpan. Periode dibuat sebagai draft dan Anda dapat memeriksa serta mengoreksi
-                        preview sebelum menekan "Buat Jadwal".
+                        Jadwal belum disimpan. Periksa preview, lalu konfirmasi untuk membuat jadwal dan absensi.
                     </p>
                     <div class="flex justify-end gap-2">
                         <Link

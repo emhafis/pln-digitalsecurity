@@ -77,14 +77,14 @@ class SchedulePeriodControllerTest extends SchedulingTestCase
         $this->createPeriod($unit, $post, $teamB, $admin, '2026-12-01', '2026-12-31', SchedulePeriod::STATUS_ACTIVE, 'Desember Bravo');
 
         $response = $this->actingAs($admin)->get(
-            '/admin/schedule-period?security_team_id='.$teamA->id.'&status=draft&start_date=2026-11-01&end_date=2026-11-30'
+            '/admin/schedule-period?security_team_id='.$teamA->id.'&status=active&start_date=2026-12-01&end_date=2026-12-31'
         );
 
         $response->assertOk();
         $response->assertInertia(fn (Assert $page) => $page
             ->component('Admin/SchedulePeriod/Index')
             ->has('periods', 1)
-            ->where('periods.0.name', 'November Alpha')
+            ->where('periods.0.name', 'Desember Bravo')
         );
     }
 

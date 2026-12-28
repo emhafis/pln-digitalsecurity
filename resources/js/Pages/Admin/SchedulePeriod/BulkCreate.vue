@@ -22,7 +22,6 @@ const props = defineProps({
 });
 
 const statusOptions = [
-    { value: 'draft', label: 'Draft' },
     { value: 'active', label: 'Aktif' },
     { value: 'completed', label: 'Selesai' },
 ];
@@ -38,7 +37,7 @@ const form = useForm({
     name: '',
     start_date: props.filters.start_date || '',
     end_date: '',
-    status: 'draft',
+    status: 'active',
     teams: [],
 });
 
@@ -310,8 +309,7 @@ watch(selectedTeams, (teams) => {
                             />
                             <InputError :messages="form.errors?.unit_id" />
                         </div>
-                        <div>
-                            <InputLabel value="Status Awal" :required="true" />
+                        <div class="hidden" aria-hidden="true">
                             <Select v-model="form.status" :options="statusOptions" />
                             <InputError :messages="form.errors?.status" />
                         </div>
@@ -455,8 +453,8 @@ watch(selectedTeams, (teams) => {
 
                     <div class="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
                         <p class="text-xs text-gray-500">
-                            Jadwal belum disimpan. Periode dibuat sebagai draft dan Anda dapat memeriksa serta
-                            mengoreksi preview sebelum menekan "Buat Jadwal".
+                            Jadwal belum disimpan. Periksa preview, lalu konfirmasi untuk membuat jadwal dan absensi.
+                            
                         </p>
                         <div class="flex justify-end gap-2">
                             <Link

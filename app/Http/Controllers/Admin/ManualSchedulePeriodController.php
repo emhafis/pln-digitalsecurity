@@ -102,9 +102,12 @@ class ManualSchedulePeriodController extends Controller
             ],
         ]);
 
+        $generated = $period->getAttribute('attendance_generation') ?? [];
+        $message = 'Periode jadwal manual berhasil dibuat. Absensi otomatis: '.((int) ($generated['created'] ?? 0)).' dibuat, '.((int) ($generated['synced'] ?? 0)).' disinkronkan.';
+
         return redirect()
             ->route('admin.schedule-period.show', $period->id)
-            ->with('success', 'Periode jadwal manual berhasil dibuat.');
+            ->with('success', $message);
     }
 
     /**

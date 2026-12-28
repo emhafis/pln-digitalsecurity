@@ -180,21 +180,10 @@ async function initMap() {
 
         const icon = L.divIcon({
             className: 'security-post-marker-wrap',
-            html: `
-                <div class="security-post-marker">
-                    <svg xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                        class="security-post-marker-icon">
-                        <path fill-rule="evenodd"
-                            d="M12.516 2.17a.75.75 0 0 0-.532 0l-7.5 2.813A.75.75 0 0 0 4 5.688v5.25c0 4.28 2.72 7.893 6.86 9.67a3.02 3.02 0 0 0 2.28 0C17.28 18.83 20 15.218 20 10.938v-5.25a.75.75 0 0 0-.484-.705l-7.5-2.813Zm3.265 7.361a.75.75 0 1 0-1.062-1.062L11.25 11.94l-1.219-1.22a.75.75 0 0 0-1.061 1.061l1.75 1.75a.75.75 0 0 0 1.06 0l4-4Z"
-                            clip-rule="evenodd" />
-                    </svg>
-                </div>
-            `,
-            iconSize: [40, 40],
-            iconAnchor: [20, 20],
-            popupAnchor: [0, -22],
+            html: '<span class="security-post-marker"></span>',
+            iconSize: [14, 14],
+            iconAnchor: [7, 7],
+            popupAnchor: [0, -10],
         });
 
         const bounds = [];
@@ -408,22 +397,13 @@ onBeforeUnmount(() => {
 }
 
 :deep(.security-post-marker) {
-    width: 40px;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: white;
-    background: #245568;
-    border: 3px solid white;
-    border-radius: 50%;
-    box-shadow:
-        0 2px 5px rgba(0, 0, 0, 0.22),
-        0 0 0 5px rgba(36, 85, 104, 0.15);
-}
-
-:deep(.security-post-marker-icon) {
-    width: 21px;
-    height: 21px;
+    display: block;
+    width: 14px;
+    height: 14px;
+    background: #16a34a;
+    border: 2px solid #ffffff;
+    border-radius: 9999px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+    box-sizing: border-box;
 }
 </style>

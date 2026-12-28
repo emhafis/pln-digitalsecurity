@@ -26,62 +26,6 @@ class AttendanceGenerator
         private readonly AttendanceReadinessChecker $readiness
     ) {}
 
-    /**
-     * Run the generator for every ready period within scope.
-     *
-     * @param  array<int, int>|null  $unitIds
-     * @return array<string, mixed>
-     */
-    public function generateAll(?User $actor = null, ?array $unitIds = null, ?int $periodId = null): array
-    {
-        $report = $this->readiness->check($unitIds, $periodId);
-
-        $result = [
-            'ready' => $report['global']['ready'],
-            'blocked_by_global' => ! $report['global']['ready'],
-            'global_issues' => $report['global']['issues'],
-            'periods' => [],
-            'created' => 0,
-            'synced' => 0,
-            'unchanged' => 0,
-            'locked' => 0,
-            'anomalies' => 0,
-            'errors' => [],
-        ];
-
-        if (! $report['global']['ready']) {
-            return $result;
-        }
-
-        foreach ($report['periods'] as $periodReport) {
-            if ($periodReport['schedule_count'] === 0) {
-                continue;
-            }
-
-            $period = SchedulePeriod::query()->find($periodReport['period_id']);
-
-            if ($period === null) {
-                continue;
-            }
-
-            $periodResult = $this->generatePeriod($period, $actor);
-            $result['periods'][] = $periodResult;
-
-            $result['created'] += $periodResult['created'];
-            $result['synced'] += $periodResult['synced'];
-            $result['unchanged'] += $periodResult['unchanged'];
-            $result['locked'] += $periodResult['locked'];
-            $result['anomalies'] += $periodResult['anomalies'];
-
-            if (! $periodResult['ready']) {
-                $result['errors'] = array_merge($result['errors'], $periodResult['errors']);
-            }
-        }
-
-        $result['ready'] = $result['errors'] === [];
-
-        return $result;
-    }
 
     /**
      * Generate attendance records for a single period (all-or-nothing).
@@ -96,48 +40,110 @@ class AttendanceGenerator
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $check = $this->readiness->checkPeriod($lockedPeriod);
-            $now = AttendanceClock::nowUtc();
+            return $this->generateForLockedPeriod($lockedPeriod, $actor);
+        });
+    }
 
-            if (! $check['ready']) {
-                $anomalies = $this->syncAnomalies($lockedPeriod, $check['issues'], $actor, $now);
+    /**
+     * @return array<string, mixed>
+     */
+    public function generateForLockedPeriod(SchedulePeriod $lockedPeriod, ?User $actor = null): array
+    {
+        $check = $this->readiness->checkPeriod($lockedPeriod);
+        $now = AttendanceClock::nowUtc();
 
-                return [
-                    'period_id' => $lockedPeriod->id,
-                    'name' => $lockedPeriod->name,
-                    'ready' => false,
-                    'created' => 0,
-                    'synced' => 0,
-                    'unchanged' => 0,
-                    'locked' => 0,
-                    'anomalies' => $anomalies,
-                    'errors' => collect($check['issues'])
-                        ->pluck('message')
-                        ->unique()
-                        ->values()
-                        ->all(),
-                ];
+        if (! $check['ready']) {
+            $anomalies = $this->syncAnomalies($lockedPeriod, $check['issues'], $actor, $now);
+
+            return [
+                'period_id' => $lockedPeriod->id,
+                'name' => $lockedPeriod->name,
+                'ready' => false,
+                'created' => 0,
+                'synced' => 0,
+                'unchanged' => 0,
+                'locked' => 0,
+                'anomalies' => $anomalies,
+                'errors' => collect($check['issues'])
+                    ->pluck('message')
+                    ->unique()
+                    ->values()
+                    ->all(),
+            ];
+        }
+
+        $settings = AttendanceSetting::currentOrDefault();
+
+        if (! $settings->isValid()) {
+            return [
+                'period_id' => $lockedPeriod->id,
+                'name' => $lockedPeriod->name,
+                'ready' => false,
+                'created' => 0,
+                'synced' => 0,
+                'unchanged' => 0,
+                'locked' => 0,
+                'anomalies' => 0,
+                'errors' => ['Pengaturan absensi tidak valid.'],
+            ];
+        }
+
+        $resolved = $this->syncAnomalies($lockedPeriod, [], $actor, $now);
+
+        $schedules = Schedule::query()
+            ->with([
+                'security.user:id,unit_id,is_active',
+                'shift',
+                'securityPost:id,name,latitude,longitude,unit_id',
+                'schedulePeriod.securityPost:id,name,latitude,longitude,unit_id',
+                'schedulePeriod.securityTeam:id,name,code,unit_id',
+                'schedulePeriod.unit:id,unit_name',
+            ])
+            ->where('schedule_period_id', $lockedPeriod->id)
+            ->orderBy('date')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $counts = [
+            'created' => 0,
+            'synced' => 0,
+            'unchanged' => 0,
+            'locked' => 0,
+        ];
+
+        foreach ($schedules as $schedule) {
+            $action = $this->upsertRecord($schedule, $lockedPeriod, $settings, $now);
+            $counts[$action]++;
+        }
+
+        return [
+            'period_id' => $lockedPeriod->id,
+            'name' => $lockedPeriod->name,
+            'ready' => true,
+            'created' => $counts['created'],
+            'synced' => $counts['synced'],
+            'unchanged' => $counts['unchanged'],
+            'locked' => $counts['locked'],
+            'anomalies' => $resolved,
+            'errors' => [],
+        ];
+    }
+
+    /**
+     * Sync a single schedule's attendance record after an intentional schedule change.
+     * Only mutates records without real attendance history.
+     */
+    public function syncRecordForSchedule(Schedule $schedule, SchedulePeriod $period, ?User $actor = null): string
+    {
+        return DB::transaction(function () use ($schedule, $period) {
+            $settings = AttendanceSetting::currentOrDefault();
+
+            if (! $settings->isValid()) {
+                return 'skipped';
             }
 
-            $settings = AttendanceSetting::current();
-
-            if ($settings === null || ! $settings->isValid()) {
-                return [
-                    'period_id' => $lockedPeriod->id,
-                    'name' => $lockedPeriod->name,
-                    'ready' => false,
-                    'created' => 0,
-                    'synced' => 0,
-                    'unchanged' => 0,
-                    'locked' => 0,
-                    'anomalies' => 0,
-                    'errors' => ['Pengaturan Absensi belum tersedia atau tidak valid.'],
-                ];
-            }
-
-            $resolved = $this->syncAnomalies($lockedPeriod, [], $actor, $now);
-
-            $schedules = Schedule::query()
+            $lockedSchedule = Schedule::query()
                 ->with([
                     'security.user:id,unit_id,is_active',
                     'shift',
@@ -146,35 +152,55 @@ class AttendanceGenerator
                     'schedulePeriod.securityTeam:id,name,code,unit_id',
                     'schedulePeriod.unit:id,unit_name',
                 ])
-                ->where('schedule_period_id', $lockedPeriod->id)
-                ->orderBy('date')
-                ->orderBy('id')
+                ->whereKey($schedule->id)
                 ->lockForUpdate()
-                ->get();
+                ->first();
 
-            $counts = [
-                'created' => 0,
-                'synced' => 0,
-                'unchanged' => 0,
-                'locked' => 0,
-            ];
-
-            foreach ($schedules as $schedule) {
-                $action = $this->upsertRecord($schedule, $lockedPeriod, $settings, $now);
-                $counts[$action]++;
+            if ($lockedSchedule === null) {
+                return 'skipped';
             }
 
-            return [
-                'period_id' => $lockedPeriod->id,
-                'name' => $lockedPeriod->name,
-                'ready' => true,
-                'created' => $counts['created'],
-                'synced' => $counts['synced'],
-                'unchanged' => $counts['unchanged'],
-                'locked' => $counts['locked'],
-                'anomalies' => $resolved,
-                'errors' => [],
-            ];
+            $effectivePeriod = $lockedSchedule->schedulePeriod ?? $period;
+
+            $existing = AttendanceRecord::query()
+                ->where('schedule_id', $lockedSchedule->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($existing === null) {
+                $now = AttendanceClock::nowUtc();
+                $this->upsertRecord($lockedSchedule, $effectivePeriod, $settings, $now);
+
+                return 'created';
+            }
+
+            if ($existing->hasRealAttendanceHistory()) {
+                return 'locked';
+            }
+
+            $now = AttendanceClock::nowUtc();
+            $snapshot = $this->buildSnapshot($lockedSchedule, $effectivePeriod, $settings);
+            $existing->forceFill($snapshot);
+
+            if ($snapshot['shift_type'] === Shift::TYPE_DAY_OFF) {
+                $existing->forceFill([
+                    'status' => AttendanceRecord::STATUS_DAY_OFF,
+                    'absent_marked_at' => null,
+                    'snapshot_locked_at' => $now,
+                    'last_synced_at' => $now,
+                ]);
+            } else {
+                $existing->forceFill([
+                    'status' => AttendanceRecord::STATUS_SCHEDULED,
+                    'absent_marked_at' => null,
+                    'snapshot_locked_at' => null,
+                    'last_synced_at' => $now,
+                ]);
+            }
+
+            $existing->save();
+
+            return 'synced';
         });
     }
 

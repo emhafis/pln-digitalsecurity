@@ -34,7 +34,7 @@ class DashboardController extends Controller
         [$periodStart, $periodEnd, $periodLabel] = $this->periodRange($period);
         $today = AttendanceClock::todayWib();
 
-        $securityPosts = $this->securityPosts($scope);
+        $securityPosts = $this->securityPosts(null);
 
         $props = [
             'filters' => [

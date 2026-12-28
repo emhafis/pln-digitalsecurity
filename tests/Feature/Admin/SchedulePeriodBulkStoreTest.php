@@ -398,6 +398,8 @@ class SchedulePeriodBulkStoreTest extends SchedulingTestCase
         $this->assertNull($schedules[1]->security_post_id);
         $this->assertSame($pagi->id, $schedules[2]->shift_id);
         $this->assertSame(Schedule::SOURCE_SYSTEM_GENERATED, $schedules[0]->source);
+        $this->assertSame(SchedulePeriod::STATUS_ACTIVE, $period->fresh()->status);
+        $this->assertSame(4, \App\Models\AttendanceRecord::query()->count());
         $this->assertFalse(session()->has('schedule_preview.'.$token));
     }
 

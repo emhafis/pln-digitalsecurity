@@ -6,9 +6,6 @@ use App\Models\AttendanceSetting;
 use App\Models\Schedule;
 use App\Models\SchedulePeriod;
 use App\Models\Shift;
-use App\Support\AttendanceClock;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 
 /**
  * Evaluates whether attendance data is ready to be generated for a period.
@@ -79,18 +76,7 @@ class AttendanceReadinessChecker
      */
     public function checkGlobalSettings(): array
     {
-        $settings = AttendanceSetting::current();
-
-        if ($settings === null) {
-            return [
-                'ready' => false,
-                'settings' => null,
-                'issues' => [[
-                    'field' => null,
-                    'message' => 'Pengaturan Absensi belum tersedia. Superadmin perlu mengisi pengaturan terlebih dahulu.',
-                ]],
-            ];
-        }
+        $settings = AttendanceSetting::currentOrDefault();
 
         $issues = $settings->validationIssues();
 
@@ -360,11 +346,6 @@ class AttendanceReadinessChecker
         return null;
     }
 
-    private function postHasCoordinates(SchedulePeriod $period): bool
-    {
-        return $this->postModelHasCoordinates($period->securityPost);
-    }
-
     private function postModelHasCoordinates($post): bool
     {
         if ($post === null) {
@@ -381,24 +362,4 @@ class AttendanceReadinessChecker
             && (float) $post->longitude <= 180;
     }
 
-    /**
-     * Readiness issues grouped per schedule id.
-     *
-     * @param  array<int, array<string, mixed>>  $issues
-     * @return Collection<int, Collection<int, array<string, mixed>>>
-     */
-    public function issuesBySchedule(array $issues): Collection
-    {
-        return collect($issues)
-            ->filter(fn (array $issue) => ! empty($issue['schedule_id']))
-            ->groupBy('schedule_id');
-    }
-
-    /**
-     * Today's operational date in WIB, used for dashboards.
-     */
-    public function today(): Carbon
-    {
-        return AttendanceClock::nowWib();
-    }
 }

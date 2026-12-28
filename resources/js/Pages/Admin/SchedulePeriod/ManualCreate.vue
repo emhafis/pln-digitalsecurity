@@ -817,7 +817,7 @@ function submit() {
 
                         <div class="rounded-md border border-blue-100 bg-blue-50/50 px-4 py-3 text-xs text-blue-800">
                             Periode: {{ startDate }} s/d {{ endDate }}.
-                            Jadwal disimpan sebagai draft dan tidak menggunakan pola rotasi.
+                            Jadwal disimpan langsung dan absensi dibuat otomatis (tanpa pola rotasi).
                         </div>
 
                         <div v-if="!form.unit_id" class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -952,7 +952,7 @@ function submit() {
 
                         <div class="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
                             <p class="text-xs text-gray-500">
-                                Simpan hanya jika seluruh tanggal dan anggota sudah terisi. Periode akan dibuat sebagai draft.
+                                Jadwal dan absensi akan dibuat langsung saat disimpan. Pastikan seluruh tanggal sudah terisi.
                             </p>
                             <div class="flex justify-end gap-2">
                                 <Link
@@ -1123,7 +1123,7 @@ function submit() {
             <div class="relative z-10 w-full max-w-md rounded-lg bg-white p-5 shadow-xl">
                 <h3 class="text-sm font-semibold text-gray-800">Konfirmasi Simpan</h3>
                 <p class="mt-2 text-xs text-gray-600">
-                    Simpan jadwal manual untuk regu ini? Jadwal akan disimpan sebagai draft dan tidak dapat
+                    Simpan jadwal manual untuk regu ini? Jadwal dan absensi akan dibuat langsung dan tidak dapat
                     digenerate ulang oleh generator rotasi.
                 </p>
                 <ul class="mt-3 space-y-1 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">

@@ -7,6 +7,8 @@ use App\Models\SchedulePeriod;
 use App\Models\SecurityPost;
 use App\Models\Shift;
 use App\Models\User;
+use App\Services\AttendanceGenerator;
+use App\Services\AttendanceReadinessChecker;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -26,10 +28,9 @@ class SchedulePreviewService
      * Build a temporary, editable preview for one or more freshly created draft periods.
      *
      * @param  array<int, SchedulePeriod>  $periods
-     * @param  array<int, string>  $intendedStatuses
      * @return array<string, mixed>
      */
-    public function make(array $periods, array $intendedStatuses, int $userId, string $mode = 'single'): array
+    public function make(array $periods, int $userId, string $mode = 'single'): array
     {
         $previewPeriods = [];
         $rows = [];
@@ -67,7 +68,6 @@ class SchedulePreviewService
                 'end_date_label' => $period->end_date?->locale('id')->translatedFormat('d F Y'),
                 'days_count' => (int) ($inner['summary']['days_count'] ?? 0),
                 'members_count' => (int) ($inner['summary']['members_count'] ?? 0),
-                'intended_status' => $intendedStatuses[$period->id] ?? $period->status,
             ];
 
             foreach ($inner['rows'] as $row) {
@@ -260,11 +260,7 @@ class SchedulePreviewService
         }
 
         $periodIds = collect($preview['periods'])->pluck('id')->map(fn ($id) => (int) $id)->all();
-        $intendedStatuses = collect($preview['periods'])
-            ->mapWithKeys(fn (array $period) => [(int) $period['id'] => $period['intended_status']])
-            ->all();
-
-        $result = DB::transaction(function () use ($preview, $periodIds, $intendedStatuses, $actor) {
+        $result = DB::transaction(function () use ($preview, $periodIds, $actor) {
             $periods = SchedulePeriod::query()
                 ->whereIn('id', $periodIds)
                 ->orderBy('id')
@@ -402,18 +398,44 @@ class SchedulePreviewService
                 $created++;
             }
 
-            foreach ($periods as $period) {
-                $intended = $intendedStatuses[(int) $period->id] ?? $period->status;
+            $readiness = app(AttendanceReadinessChecker::class);
+            $generator = app(AttendanceGenerator::class);
+            $attendanceCreated = 0;
+            $attendanceSynced = 0;
 
-                if ($period->status !== $intended) {
-                    $period->update(['status' => $intended]);
+            foreach ($periods as $period) {
+                $check = $readiness->checkPeriod($period);
+
+                if (! $check['ready']) {
+                    $messages = collect($check['issues'] ?? [])->pluck('message')->filter()->unique()->values()->all();
+                    $summary = $messages !== [] ? implode(' ', array_slice($messages, 0, 5)) : 'Data jadwal belum siap untuk dibuatkan absensi.';
+                    throw ValidationException::withMessages([
+                        'preview' => 'Jadwal tidak dapat disimpan karena data belum siap untuk absensi otomatis. '.$summary,
+                    ]);
                 }
+
+                $generated = $generator->generateForLockedPeriod($period, $actor);
+
+                if (! ($generated['ready'] ?? false)) {
+                    $messages = collect($generated['errors'] ?? [])->filter()->unique()->values()->all();
+                    $summary = $messages !== [] ? implode(' ', $messages) : 'Terjadi masalah saat membuat absensi otomatis.';
+                    throw ValidationException::withMessages([
+                        'preview' => 'Jadwal tidak dapat disimpan karena absensi otomatis gagal dibuat. '.$summary,
+                    ]);
+                }
+
+                $attendanceCreated += (int) ($generated['created'] ?? 0);
+                $attendanceSynced += (int) ($generated['synced'] ?? 0);
+
+                $period->update(['status' => SchedulePeriod::STATUS_ACTIVE]);
             }
 
             return [
                 'created' => $created,
                 'updated' => $updated,
                 'manual_preserved' => $manualPreserved,
+                'attendance_created' => $attendanceCreated,
+                'attendance_synced' => $attendanceSynced,
                 'period_ids' => $periodIds,
             ];
         });

@@ -15,90 +15,15 @@ use Inertia\Testing\AssertableInertia as Assert;
 
 class AttendanceHttpTest extends AttendanceTestCase
 {
-    public function test_only_superadmin_can_update_attendance_settings(): void
+    public function test_attendance_setting_and_readiness_routes_are_not_exposed(): void
     {
         $superadmin = User::factory()->create(['role' => 'superadmin', 'unit_id' => null]);
-        $payload = [
-            'gps_radius_meters' => 60,
-            'check_in_open_minutes' => 15,
-            'late_tolerance_minutes' => 5,
-            'early_checkout_tolerance_minutes' => 0,
-            'checkout_close_minutes' => 60,
-            'max_gps_accuracy_meters' => 40,
-        ];
-
-        $this->actingAs($superadmin)
-            ->put('/admin/attendance-setting', $payload)
-            ->assertRedirect('/admin/attendance-setting');
-
-        $this->assertSame(60, AttendanceSetting::current()->gps_radius_meters);
-
-        $this->makeContext();
-        $this->actingAs($this->admin)
-            ->put('/admin/attendance-setting', $payload)
-            ->assertForbidden();
-    }
-
-    public function test_readiness_page_is_available_to_admin_but_not_security(): void
-    {
-        $this->makeContext();
-        $this->makeSchedule($this->shift);
-
-        $this->actingAs($this->admin)
-            ->get('/admin/attendance/readiness')
-            ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page
-                ->component('Admin/Attendance/Readiness')
-                ->where('report.global.ready', true)
-                ->where('report.periods.0.schedule_count', 1)
-            );
-
-        $this->actingAs($this->security->user)
-            ->get('/admin/attendance/readiness')
-            ->assertForbidden();
-    }
-
-    public function test_period_without_schedules_is_not_ready(): void
-    {
         $this->makeContext();
 
-        $this->actingAs($this->admin)
-            ->get('/admin/attendance/readiness')
-            ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('report.periods.0.schedule_count', 0)
-                ->where('report.periods.0.ready', false)
-                ->has('report.periods.0.issues', 1)
-            );
-    }
-
-    public function test_readiness_anomaly_list_respects_period_filter(): void
-    {
-        $this->makeContext();
-        $this->post->update(['latitude' => null, 'longitude' => null]);
-        $this->makeSchedule($this->shift);
-        $this->generate();
-
-        $otherPeriod = $this->createPeriod(
-            $this->unit,
-            $this->post,
-            $this->team,
-            $this->admin,
-            '2026-11-05',
-            '2026-11-05',
-            'draft',
-            'Periode Lain'
-        );
-
-        $this->actingAs($this->admin)
-            ->get('/admin/attendance/readiness')
-            ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->has('anomalies', 1));
-
-        $this->actingAs($this->admin)
-            ->get('/admin/attendance/readiness?period_id='.$otherPeriod->id)
-            ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->has('anomalies', 0));
+        $this->actingAs($superadmin)->get('/admin/attendance-setting')->assertNotFound();
+        $this->actingAs($superadmin)->put('/admin/attendance-setting', [])->assertNotFound();
+        $this->actingAs($this->admin)->get('/admin/attendance/readiness')->assertNotFound();
+        $this->actingAs($this->admin)->post('/admin/attendance/generate')->assertNotFound();
     }
 
     public function test_record_list_is_scoped_to_the_admin_unit(): void

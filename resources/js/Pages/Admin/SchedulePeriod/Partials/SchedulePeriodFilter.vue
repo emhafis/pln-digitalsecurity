@@ -33,7 +33,6 @@ const attributes = [
 
 const statusOptions = [
     { value: '', label: 'Semua Status' },
-    { value: 'draft', label: 'Draft' },
     { value: 'active', label: 'Aktif' },
     { value: 'completed', label: 'Selesai' },
 ];

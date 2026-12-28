@@ -181,13 +181,6 @@ function submitDelete() {
             >
                 <template #actions>
                     <Link
-                        v-if="!isManual"
-                        :href="`/admin/schedule-period/${props.period.id}/generate`"
-                        class="inline-flex items-center justify-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-xs text-white transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-                    >
-                        Generate Jadwal
-                    </Link>
-                    <Link
                         :href="`/admin/schedule-period/${props.period.id}/edit`"
                         class="inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-xs text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                     >
@@ -216,7 +209,7 @@ function submitDelete() {
                 v-if="period.has_schedules"
                 class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700"
             >
-                Periode ini sudah memiliki jadwal. Unit, pos, regu, tanggal, dan snapshot anggota terkunci
+                Periode ini sudah memiliki jadwal. Unit, pos, regu, tanggal, dan daftar anggota periode terkunci
                 untuk menjaga konsistensi jadwal yang sudah tersimpan.
             </div>
 
@@ -359,7 +352,7 @@ function submitDelete() {
                 <form @submit.prevent="submit">
 <div class="mb-4 flex items-center justify-between gap-3">
                     <div>
-                        <h3 class="text-sm font-semibold text-gray-800">Snapshot Anggota</h3>
+                        <h3 class="text-sm font-semibold text-gray-800">Anggota Periode</h3>
                         <p class="mt-0.5 text-xs text-gray-500">
                             Data tersimpan saat periode dibuat, bukan pembacaan keanggotaan regu terkini.
                         </p>
@@ -396,7 +389,7 @@ function submitDelete() {
                                 </tr>
                                 <tr v-if="period.members.length === 0">
                                     <td :colspan="isManual ? 3 : 6" class="px-4 py-8 text-center text-sm text-gray-500">
-                                        Belum ada anggota pada snapshot periode ini.
+                                        Belum ada anggota pada periode ini.
                                     </td>
                                 </tr>
                             </tbody>
@@ -412,7 +405,7 @@ function submitDelete() {
                     <div>
                         <h3 class="text-sm font-semibold text-gray-800">Jadwal Tersimpan</h3>
                         <p class="mt-0.5 text-xs text-gray-500">
-                            Penyesuaian manual hanya mengubah satu baris jadwal dan tidak ditimpa saat generate ulang.
+                            Penyesuaian manual hanya mengubah satu baris jadwal yang dipilih.
                         </p>
                     </div>
                     <div class="w-full sm:w-64">
@@ -607,10 +600,10 @@ function submitDelete() {
                         Ubah jadwal {{ editing.full_name }} menjadi {{ replacementLabel }}<template v-if="!formShiftIsDayOff"> di {{ replacementPostLabel }}</template>?
                         Jadwal akan ditandai sebagai penyesuaian; periode ini tetap berjalan manual.
                     </template>
-                    <template v-else>
-                        Ubah shift {{ editing.shift_name ?? '-' }} menjadi {{ replacementLabel }}? Jadwal akan bertanda
-                        Manual dan tidak ditimpa saat generate ulang.
-                    </template>
+                <template v-else>
+                    Ubah shift {{ editing.shift_name ?? '-' }} menjadi {{ replacementLabel }}? Jadwal akan bertanda
+                    Manual.
+                </template>
                 </div>
 
                 <div class="mt-5 flex flex-wrap justify-end gap-2">

@@ -8,6 +8,8 @@ use App\Models\SecurityPost;
 use App\Models\SecurityTeam;
 use App\Models\Shift;
 use App\Models\User;
+use App\Services\AttendanceGenerator;
+use App\Services\AttendanceReadinessChecker;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -257,6 +259,27 @@ class ManualScheduleService
                         'updated_by' => null,
                     ]);
                 }
+
+                $readiness = app(AttendanceReadinessChecker::class)->checkPeriod($period);
+                if (! ($readiness['ready'] ?? false)) {
+                    $messages = collect($readiness['issues'] ?? [])->pluck('message')->filter()->unique()->values()->all();
+                    $summary = $messages !== [] ? implode(' ', array_slice($messages, 0, 5)) : 'Data jadwal belum siap untuk dibuatkan absensi.';
+                    throw ValidationException::withMessages([
+                        'schedules' => 'Jadwal tidak dapat disimpan karena data belum siap untuk absensi otomatis. '.$summary,
+                    ]);
+                }
+
+                $generated = app(AttendanceGenerator::class)->generateForLockedPeriod($period, $actor);
+                if (! ($generated['ready'] ?? false)) {
+                    $messages = collect($generated['errors'] ?? [])->filter()->unique()->values()->all();
+                    $summary = $messages !== [] ? implode(' ', $messages) : 'Terjadi masalah saat membuat absensi otomatis.';
+                    throw ValidationException::withMessages([
+                        'schedules' => 'Jadwal tidak dapat disimpan karena absensi otomatis gagal dibuat. '.$summary,
+                    ]);
+                }
+
+                $period->update(['status' => SchedulePeriod::STATUS_ACTIVE]);
+                $period->setAttribute('attendance_generation', $generated);
 
                 return $period;
             });

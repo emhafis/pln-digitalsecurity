@@ -68,6 +68,11 @@ class PatrolSessionGenerator
 
         $issue = $this->eligibilityIssue($schedule, $period);
         if ($issue !== null) {
+            foreach ($inactiveLinkedMembers as $entry) {
+                $entry['member']->delete();
+                $this->cleanupEmptySessionIfNoActivity($entry['session']);
+            }
+
             return;
         }
 

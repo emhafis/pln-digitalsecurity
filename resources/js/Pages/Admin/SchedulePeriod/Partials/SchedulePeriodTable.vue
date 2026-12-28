@@ -17,7 +17,6 @@ const updatingId = ref(null);
 const dropdownStyle = ref({});
 
 const statusOptions = [
-    { value: 'draft', label: 'Draft', dot: 'bg-gray-400', badge: 'bg-gray-100 text-gray-700 ring-gray-200' },
     { value: 'active', label: 'Aktif', dot: 'bg-emerald-500', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
     { value: 'completed', label: 'Selesai', dot: 'bg-blue-500', badge: 'bg-blue-50 text-blue-700 ring-blue-200' },
 ];

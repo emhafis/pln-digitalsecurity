@@ -36,7 +36,7 @@ const form = useForm(isMatrixEditor
         month: Number(initialDate.slice(5, 7)) || 1,
         year: Number(initialDate.slice(0, 4)) || 2000,
         name: props.period.name ?? '',
-        status: props.period.status ?? 'draft',
+        status: props.period.status ?? 'active',
     }
     : {
         unit_id: props.period.unit_id,
@@ -70,11 +70,18 @@ const monthOptions = [
     { value: 12, label: 'Desember' },
 ];
 
-const statusOptions = [
-    { value: 'draft', label: 'Draft' },
-    { value: 'active', label: 'Aktif' },
-    { value: 'completed', label: 'Selesai' },
-];
+const statusOptions = computed(() => {
+    const options = [
+        { value: 'active', label: 'Aktif' },
+        { value: 'completed', label: 'Selesai' },
+    ];
+
+    if (props.period.status === 'draft') {
+        options.unshift({ value: 'draft', label: 'Draft (lama)' });
+    }
+
+    return options;
+});
 
 const monthNames = monthOptions.map((item) => item.label);
 

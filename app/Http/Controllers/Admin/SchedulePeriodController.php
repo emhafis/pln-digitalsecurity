@@ -20,7 +20,6 @@ use App\Models\SecurityPost;
 use App\Models\SecurityTeam;
 use App\Models\Shift;
 use App\Models\Unit;
-use App\Services\ScheduleGenerationService;
 use App\Services\SchedulePreviewService;
 use App\Support\AttendanceClock;
 use Illuminate\Http\JsonResponse;
@@ -216,7 +215,7 @@ class SchedulePeriodController extends Controller
         app(\App\Services\ActivityLogService::class)->log([
             'action' => 'created',
             'module' => 'Periode Jadwal',
-            'description' => 'Membuat draft periode jadwal: '.$period->name,
+            'description' => 'Membuat periode jadwal: '.$period->name,
             'subject' => $period,
             'unit_id' => $period->unit_id,
             'new_values' => [
@@ -232,7 +231,6 @@ class SchedulePeriodController extends Controller
 
         $preview = app(SchedulePreviewService::class)->make(
             [$period],
-            [(int) $period->id => $validated['status']],
             (int) $request->user()->id
         );
 
@@ -462,7 +460,6 @@ class SchedulePeriodController extends Controller
 
         $preview = app(SchedulePreviewService::class)->make(
             $periods,
-            collect($periods)->mapWithKeys(fn (SchedulePeriod $period) => [(int) $period->id => $validated['status']])->all(),
             (int) $request->user()->id,
             'bulk'
         );
@@ -551,6 +548,8 @@ class SchedulePeriodController extends Controller
             $message .= sprintf(' %d penyesuaian manual dipertahankan.', (int) $result['manual_preserved']);
         }
 
+        $message .= sprintf(' Absensi otomatis: %d dibuat, %d disinkronkan.', (int) ($result['attendance_created'] ?? 0), (int) ($result['attendance_synced'] ?? 0));
+
         if (count($periods) === 1) {
             return redirect()
                 ->route('admin.schedule-period.show', (int) $periods[0]['id'])
@@ -580,7 +579,7 @@ class SchedulePeriodController extends Controller
 
         return redirect()
             ->route('admin.schedule-period.index')
-            ->with('success', 'Preview dibatalkan dan draft periode yang belum memiliki jadwal telah dihapus.');
+            ->with('success', 'Preview dibatalkan. Periode yang belum disimpan telah dihapus.');
     }
 
     /**
@@ -747,19 +746,13 @@ class SchedulePeriodController extends Controller
                 ]);
             }
 
-            $hasAttendanceActivity = AttendanceRecord::query()
+            $attendanceRecord = AttendanceRecord::query()
                 ->where('schedule_id', $schedule->id)
-                ->where(function ($query) {
-                    $query->whereNotNull('check_in_at')
-                        ->orWhereNotNull('check_out_at')
-                        ->orWhereNotNull('corrected_check_in_at')
-                        ->orWhereNotNull('corrected_check_out_at')
-                        ->orWhereNotNull('corrected_status')
-                        ->orWhereNotNull('absent_marked_at')
-                        ->orWhereNotNull('snapshot_locked_at')
-                        ->orWhereHas('corrections');
-                })
-                ->exists();
+                ->lockForUpdate()
+                ->first();
+
+            $hasAttendanceActivity = $attendanceRecord !== null
+                && $attendanceRecord->hasRealAttendanceHistory();
 
             if ($hasAttendanceActivity) {
                 throw ValidationException::withMessages([
@@ -835,6 +828,15 @@ class SchedulePeriodController extends Controller
             // ponytail: only shift/post/source/notes/updated_by change; date and security stay fixed,
             // so the (security_id, date) unique index cannot be violated here.
             $schedule->update($updatePayload);
+            $schedule->refresh();
+
+            if ($attendanceRecord !== null && ! $attendanceRecord->hasRealAttendanceHistory()) {
+                app(\App\Services\AttendanceGenerator::class)->syncRecordForSchedule(
+                    $schedule,
+                    $lockedPeriod,
+                    $request->user()
+                );
+            }
 
             app(\App\Services\PatrolSessionGenerator::class)->syncScheduleAfterAdjustment((int) $schedule->id);
 
@@ -904,102 +906,6 @@ class SchedulePeriodController extends Controller
     }
 
     /**
-     * Preview automatic schedule generation for a period.
-     */
-    public function generatePreview(
-        Request $request,
-        int $id,
-        ScheduleGenerationService $generator
-    ): Response {
-        $period = SchedulePeriod::query()
-            ->with([
-                'unit',
-                'securityPost',
-                'securityTeam',
-                'members.security',
-                'members.schedulePattern',
-            ])
-            ->withCount('schedules')
-            ->findOrFail($id);
-
-        $this->authorizeScope($request, $period);
-
-        $mode = (string) $request->query('mode', ScheduleGenerationService::MODE_FILL);
-
-        return Inertia::render('Admin/SchedulePeriod/Generate', [
-            'period' => $this->transform($period),
-            'preview' => $generator->preview($period, $mode),
-        ]);
-    }
-
-    /**
-     * Generate or regenerate schedules for a period.
-     */
-    public function generate(
-        Request $request,
-        int $id,
-        ScheduleGenerationService $generator
-    ): RedirectResponse {
-        $validated = $request->validate([
-            'mode' => [
-                'required',
-                Rule::in([
-                    ScheduleGenerationService::MODE_FILL,
-                    ScheduleGenerationService::MODE_REGENERATE,
-                ]),
-            ],
-        ]);
-
-        $period = SchedulePeriod::findOrFail($id);
-        $this->authorizeScope($request, $period);
-
-        $result = $generator->generate(
-            $period,
-            $validated['mode'],
-            $request->user()
-        );
-
-        $message = $validated['mode'] === ScheduleGenerationService::MODE_REGENERATE
-            ? sprintf(
-                'Regenerate selesai: %d jadwal dibuat, %d diperbarui, %d dihapus, %d jadwal manual dipertahankan.',
-                $result['created'],
-                $result['updated'],
-                $result['deleted'],
-                $result['manual_preserved']
-            )
-            : sprintf(
-                'Generate selesai: %d jadwal dibuat, %d dilewati karena sudah tersedia, %d jadwal manual dipertahankan.',
-                $result['created'],
-                $result['skipped'],
-                $result['manual_preserved']
-            );
-
-        app(\App\Services\ActivityLogService::class)->log([
-            'action' => 'generated',
-            'module' => 'Periode Jadwal',
-            'description' => 'Generate jadwal periode: '.$period->name.' (mode: '.$validated['mode'].')',
-            'subject' => $period,
-            'unit_id' => $period->unit_id,
-            'new_values' => [
-                'mode' => $validated['mode'],
-                'created' => $result['created'] ?? 0,
-                'updated' => $result['updated'] ?? 0,
-                'deleted' => $result['deleted'] ?? 0,
-                'skipped' => $result['skipped'] ?? 0,
-                'manual_preserved' => $result['manual_preserved'] ?? 0,
-            ],
-        ]);
-
-        return redirect()
-            ->route('admin.schedule-period.generate.preview', [
-                'id' => $period->id,
-                'mode' => $validated['mode'],
-            ])
-            ->with('success', $message)
-            ->with('generation_result', $result);
-    }
-
-    /**
      * Schedule period edit form.
      */
     public function edit(Request $request, int $id): Response
@@ -1037,8 +943,9 @@ class SchedulePeriodController extends Controller
         $period = SchedulePeriod::findOrFail($id);
         $this->authorizeScope($request, $period);
 
+        $allowedStatuses = $this->statuses();
         $validated = $request->validate([
-            'status' => ['required', Rule::in($this->statuses())],
+            'status' => ['required', Rule::in($allowedStatuses)],
         ]);
 
         if ($validated['status'] === $period->status) {
@@ -1635,6 +1542,14 @@ class SchedulePeriodController extends Controller
             }
         }
 
+        $allowedStatuses = $this->statuses();
+        if ($ignoreId !== null) {
+            $existingStatus = SchedulePeriod::query()->whereKey($ignoreId)->value('status');
+            if ($existingStatus === SchedulePeriod::STATUS_DRAFT) {
+                $allowedStatuses[] = SchedulePeriod::STATUS_DRAFT;
+            }
+        }
+
         $validated = $request->validate([
             'unit_id' => array_merge($this->unitIdRules($scope), ['required']),
             // Legacy field: no longer required for new periods. Pos jaga harian comes from schedule pattern details.
@@ -1651,7 +1566,7 @@ class SchedulePeriodController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'start_date' => ['required', 'date_format:Y-m-d'],
             'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
-            'status' => ['required', Rule::in($this->statuses())],
+            'status' => ['required', Rule::in($allowedStatuses)],
             'copy_from_period_id' => ['nullable', 'integer', 'exists:schedule_periods,id'],
             'members' => ['sometimes', 'array'],
             'members.*.security_id' => ['required', 'integer', 'distinct', 'exists:securities,id'],
@@ -1675,7 +1590,6 @@ class SchedulePeriodController extends Controller
     private function statuses(): array
     {
         return [
-            SchedulePeriod::STATUS_DRAFT,
             SchedulePeriod::STATUS_ACTIVE,
             SchedulePeriod::STATUS_COMPLETED,
         ];
@@ -2163,19 +2077,15 @@ class SchedulePeriodController extends Controller
         if ($updates !== []) {
             $scheduleIds = array_map(fn (array $item) => (int) $item['schedule']->id, $updates);
 
-            $hasAttendance = AttendanceRecord::query()
+            $attendanceRecords = AttendanceRecord::query()
                 ->whereIn('schedule_id', $scheduleIds)
-                ->where(function ($query) {
-                    $query->whereNotNull('check_in_at')
-                        ->orWhereNotNull('check_out_at')
-                        ->orWhereNotNull('corrected_check_in_at')
-                        ->orWhereNotNull('corrected_check_out_at')
-                        ->orWhereNotNull('corrected_status')
-                        ->orWhereNotNull('absent_marked_at')
-                        ->orWhereNotNull('snapshot_locked_at')
-                        ->orWhereHas('corrections');
-                })
-                ->exists();
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('schedule_id');
+
+            $hasAttendance = $attendanceRecords->contains(
+                fn (AttendanceRecord $record) => $record->hasRealAttendanceHistory()
+            );
 
             if ($hasAttendance) {
                 throw ValidationException::withMessages([
@@ -2184,7 +2094,7 @@ class SchedulePeriodController extends Controller
             }
         }
 
-        $generator = app(\App\Services\PatrolSessionGenerator::class);
+        $patrolGenerator = app(\App\Services\PatrolSessionGenerator::class);
 
         foreach ($updates as $item) {
             $item['schedule']->update([
@@ -2193,8 +2103,8 @@ class SchedulePeriodController extends Controller
                 'source' => Schedule::SOURCE_ADJUSTMENT,
                 'updated_by' => $actorId,
             ]);
-
-            $generator->syncScheduleAfterAdjustment((int) $item['schedule']->id);
+            $item['schedule']->refresh();
+            $patrolGenerator->syncScheduleAfterAdjustment((int) $item['schedule']->id);
         }
 
         foreach ($creates as $row) {
@@ -2213,7 +2123,29 @@ class SchedulePeriodController extends Controller
                 'updated_by' => null,
             ]);
 
-            $generator->syncScheduleAfterAdjustment((int) $schedule->id);
+            $patrolGenerator->syncScheduleAfterAdjustment((int) $schedule->id);
+        }
+
+        if ($updates !== [] || $creates !== []) {
+            $lockedPeriod = SchedulePeriod::query()->whereKey($period->id)->lockForUpdate()->firstOrFail();
+            $readiness = app(\App\Services\AttendanceReadinessChecker::class)->checkPeriod($lockedPeriod);
+            if (! ($readiness['ready'] ?? false)) {
+                $messages = collect($readiness['issues'] ?? [])->pluck('message')->filter()->unique()->values()->all();
+                $summary = $messages !== [] ? implode(' ', array_slice($messages, 0, 5)) : 'Data jadwal belum siap untuk dibuatkan absensi.';
+                throw ValidationException::withMessages([
+                    'schedules' => 'Jadwal tidak dapat disimpan karena data belum siap untuk absensi otomatis. '.$summary,
+                ]);
+            }
+
+            $actor = User::query()->find($actorId);
+            $generated = app(\App\Services\AttendanceGenerator::class)->generateForLockedPeriod($lockedPeriod, $actor);
+            if (! ($generated['ready'] ?? false)) {
+                $messages = collect($generated['errors'] ?? [])->filter()->unique()->values()->all();
+                $summary = $messages !== [] ? implode(' ', $messages) : 'Terjadi masalah saat membuat absensi otomatis.';
+                throw ValidationException::withMessages([
+                    'schedules' => 'Jadwal tidak dapat disimpan karena absensi otomatis gagal dibuat. '.$summary,
+                ]);
+            }
         }
     }
 
@@ -2335,24 +2267,6 @@ class SchedulePeriodController extends Controller
     /**
      * @param  array<int, int>|null  $scope
      * @return array<int, array{value: int, label: string, unit_id: int}>
-     */
-    private function posts(?array $scope): array
-    {
-        return SecurityPost::query()
-            ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
-            ->orderBy('name')
-            ->get(['id', 'unit_id', 'post_code', 'name'])
-            ->map(fn (SecurityPost $post) => [
-                'value' => $post->id,
-                'label' => $post->post_code.' — '.$post->name,
-                'unit_id' => $post->unit_id,
-            ])
-            ->toArray();
-    }
-
-    /**
-     * @param  array<int, int>|null  $scope
-     * @return array<int, array<string, mixed>>
      */
     private function shiftOptions(?array $scope): array
     {
@@ -2579,25 +2493,6 @@ class SchedulePeriodController extends Controller
         $candidate = (int) $raw;
 
         return Unit::query()->whereKey($candidate)->exists() ? $candidate : null;
-    }
-
-    private function resolveSelectedPostId(Request $request, array $posts): ?int
-    {
-        $raw = trim((string) $request->query('security_post_id', ''));
-
-        if ($raw === '' || ! is_numeric($raw)) {
-            return null;
-        }
-
-        $candidate = (int) $raw;
-
-        foreach ($posts as $post) {
-            if ((int) $post['value'] === $candidate) {
-                return $candidate;
-            }
-        }
-
-        return null;
     }
 
     private function unitScope(Request $request): ?array

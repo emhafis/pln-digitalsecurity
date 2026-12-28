@@ -68,15 +68,15 @@ class AreaAccessTest extends SchedulingTestCase
 
         $this->actingAs($security->user)
             ->get('/admin/attendance-setting')
-            ->assertForbidden();
+            ->assertNotFound();
 
         $this->actingAs($admin)
             ->get('/admin/attendance-setting')
-            ->assertForbidden();
+            ->assertNotFound();
 
         $this->actingAs($superadmin)
             ->get('/admin/attendance-setting')
-            ->assertOk();
+            ->assertNotFound();
     }
 
     public function test_previously_unprotected_admin_pages_now_require_admin_role(): void

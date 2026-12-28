@@ -54,6 +54,20 @@ class AttendanceSetting extends Model
         return static::query()->orderBy('id')->first();
     }
 
+    /**
+     * Current row or an in-memory default (never persisted).
+     */
+    public static function currentOrDefault(): self
+    {
+        $current = static::current();
+
+        if ($current !== null) {
+            return $current;
+        }
+
+        return new self(self::defaults());
+    }
+
     public function updater(): BelongsTo
     {
         return $this->belongsTo(User::class, 'updated_by');

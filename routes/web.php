@@ -8,10 +8,7 @@ use App\Http\Controllers\Admin\AparDocumentController;
 use App\Http\Controllers\Admin\GuestBookController as AdminGuestBookController;
 use App\Http\Controllers\Admin\GuestBookQrController;
 use App\Http\Controllers\Admin\AttendanceCorrectionController;
-use App\Http\Controllers\Admin\AttendanceGenerationController;
-use App\Http\Controllers\Admin\AttendanceReadinessController;
 use App\Http\Controllers\Admin\AttendanceRecordController;
-use App\Http\Controllers\Admin\AttendanceSettingController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HydrantController;
 use App\Http\Controllers\Admin\HydrantDocumentController;
@@ -177,8 +174,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/schedule-period/preview/{token}/confirm', [SchedulePeriodController::class, 'previewConfirm'])->name('schedule-period.preview.confirm');
         Route::delete('/schedule-period/preview/{token}', [SchedulePeriodController::class, 'previewDiscard'])->name('schedule-period.preview.discard');
         Route::post('/schedule-period/{id}/activate', [SchedulePeriodController::class, 'activate'])->whereNumber('id')->name('schedule-period.activate');
-        Route::get('/schedule-period/{id}/generate', [SchedulePeriodController::class, 'generatePreview'])->whereNumber('id')->name('schedule-period.generate.preview');
-        Route::post('/schedule-period/{id}/generate', [SchedulePeriodController::class, 'generate'])->whereNumber('id')->name('schedule-period.generate');
         Route::get('/schedule-period/{id}/edit', [SchedulePeriodController::class, 'edit'])->whereNumber('id')->name('schedule-period.edit');
         Route::put('/schedule-period/{id}/schedule/{scheduleId}', [SchedulePeriodController::class, 'updateSchedule'])->whereNumber(['id', 'scheduleId'])->name('schedule-period.schedule.update');
         Route::put('/schedule-period/{id}', [SchedulePeriodController::class, 'update'])->whereNumber('id')->name('schedule-period.update');
@@ -198,10 +193,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/patrol-report', [PatrolReportController::class, 'index'])->name('patrol-report.index');
         Route::get('/patrol-report/export', [PatrolReportController::class, 'export'])->name('patrol-report.export');
 
-        Route::get('/attendance/readiness', [AttendanceReadinessController::class, 'index'])
-            ->name('attendance.readiness');
-        Route::post('/attendance/generate', [AttendanceGenerationController::class, 'store'])
-            ->name('attendance.generate');
 
         Route::get('/attendance-record', [AttendanceRecordController::class, 'index'])
             ->name('attendance-record.index');
@@ -219,11 +210,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->name('attendance-correction.reject');
 
         Route::middleware('role:superadmin')->group(function () {
-            Route::get('/attendance-setting', [AttendanceSettingController::class, 'edit'])
-                ->name('attendance-setting.edit');
-            Route::put('/attendance-setting', [AttendanceSettingController::class, 'update'])
-                ->name('attendance-setting.update');
-
             Route::post('/guest-book/qr/{unit}/regenerate-checkin', [GuestBookQrController::class, 'regenerateCheckIn'])->whereNumber('unit')->name('guest-book.qr.regenerate-checkin');
             Route::post('/guest-book/qr/{unit}/regenerate-checkout', [GuestBookQrController::class, 'regenerateCheckOut'])->whereNumber('unit')->name('guest-book.qr.regenerate-checkout');
             Route::post('/guest-book/qr/backfill', [GuestBookQrController::class, 'backfill'])->name('guest-book.qr.backfill');

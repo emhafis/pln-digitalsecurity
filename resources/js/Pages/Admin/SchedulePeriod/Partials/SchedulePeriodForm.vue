@@ -23,7 +23,6 @@ const props = defineProps({
 const copyFromId = ref('');
 
 const statusOptions = [
-    { value: 'draft', label: 'Draft' },
     { value: 'active', label: 'Aktif' },
     { value: 'completed', label: 'Selesai' },
 ];
@@ -364,7 +363,7 @@ watch(() => props.form.security_team_id, (value, previous) => {
                 <InputError :messages="form.errors?.end_date" />
             </div>
 
-            <div>
+            <div v-if="isEdit">
                 <InputLabel value="Status" :required="true" />
                 <Select v-model="form.status" :options="statusOptions" />
                 <InputError :messages="form.errors?.status" />
@@ -392,7 +391,7 @@ watch(() => props.form.security_team_id, (value, previous) => {
         />
 
         <p class="mt-1 text-xs text-gray-500">
-            Hanya daftar anggota jadwal, pola rotasi, dan offset yang disalin. Jadwal harian tidak disalin.
+            Hanya daftar anggota tersimpan, pola rotasi, dan offset yang disalin. Jadwal harian tidak disalin.
         </p>
     </div>
 
@@ -420,9 +419,9 @@ watch(() => props.form.security_team_id, (value, previous) => {
         <div class="rounded-lg border border-gray-200">
             <div class="flex flex-col gap-2 border-b border-gray-200 bg-gray-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <p class="text-sm font-semibold text-gray-800">Daftar Anggota jadwal</p>
+                    <p class="text-sm font-semibold text-gray-800">Daftar Anggota Periode</p>
                     <p class="mt-0.5 text-xs text-gray-500">
-                        {{ members.length }} anggota. Daftar anggota jadwal ini tetap tersimpan meskipun keanggotaan pada data regu berubah.
+                        {{ members.length }} anggota. Daftar anggota ini tersimpan untuk periode dan tidak berubah meskipun keanggotaan regu berubah.
                     </p>
                 </div>
                 <button
@@ -511,8 +510,8 @@ watch(() => props.form.security_team_id, (value, previous) => {
 
         <div class="rounded-lg border border-blue-100 bg-blue-50/50">
             <div class="border-b border-blue-100 px-4 py-3">
-                <p class="text-sm font-semibold text-gray-800">Preview Daftar Anggota</p>
-                <p class="mt-0.5 text-xs text-gray-500">Anggota yang akan disimpan pada jadwal ini.</p>
+                <p class="text-sm font-semibold text-gray-800">Preview Anggota Periode</p>
+                <p class="mt-0.5 text-xs text-gray-500">Anggota yang akan disimpan pada periode ini.</p>
             </div>
             <div class="max-h-72 overflow-y-auto px-4 py-3">
                 <div v-if="preview.length === 0" class="py-4 text-center text-sm text-gray-500">

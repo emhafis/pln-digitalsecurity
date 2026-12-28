@@ -36,7 +36,6 @@ const editForm = ref({
 });
 
 const statusLabels = {
-    draft: 'Draft',
     active: 'Aktif',
     completed: 'Selesai',
 };
@@ -260,8 +259,7 @@ function submitDiscard() {
                     <li v-for="(error, index) in localErrors" :key="index">{{ error }}</li>
                 </ul>
                 <p class="mt-2 text-xs">
-                    Perbaiki konfigurasi periode, lalu ulangi proses pembuatan periode. Draft pada preview ini dapat
-                    dibatalkan agar tidak menghalangi pembuatan ulang.
+                    Perbaiki konfigurasi periode, lalu ulangi proses pembuatan periode. Preview ini dapat dibatalkan agar tidak menghalangi pembuatan ulang.
                 </p>
             </div>
 
@@ -313,7 +311,7 @@ function submitDiscard() {
                             :disabled="!canConfirm || rows.length === 0"
                             @click="confirmOpen = !confirmOpen"
                         >
-                            Buat Jadwal
+                            Simpan Jadwal & Absensi
                         </Button>
                     </div>
                 </div>
@@ -324,7 +322,7 @@ function submitDiscard() {
                 >
                     <p class="text-sm font-semibold text-gray-800">Batalkan preview ini?</p>
                     <p class="mt-1 text-xs text-gray-600">
-                        Draft periode yang belum memiliki jadwal akan dihapus. Tindakan ini tidak dapat dibatalkan.
+                        Periode yang belum memiliki jadwal akan dihapus. Tindakan ini tidak dapat dibatalkan.
                     </p>
                     <div class="mt-3 flex flex-wrap gap-2">
                         <Button
@@ -348,7 +346,7 @@ function submitDiscard() {
                     v-if="confirmOpen"
                     class="mt-4 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3"
                 >
-                    <p class="text-sm font-semibold text-gray-800">Konfirmasi Buat Jadwal</p>
+                    <p class="text-sm font-semibold text-gray-800">Konfirmasi Simpan Jadwal & Absensi</p>
                     <p class="mt-1 text-xs text-gray-600">
                         {{ summary.total }} jadwal akan dibuat untuk {{ summary.teams }} regu
                         ({{ summary.days }} hari).
@@ -369,7 +367,7 @@ function submitDiscard() {
                     </p>
                     <div class="mt-3 flex flex-wrap gap-2">
                         <Button :disabled="confirmForm.processing" @click="submitConfirm">
-                            {{ confirmForm.processing ? 'Menyimpan...' : 'Ya, Buat Jadwal' }}
+                            {{ confirmForm.processing ? 'Menyimpan...' : 'Ya, Simpan Jadwal & Absensi' }}
                         </Button>
                         <Button
                             variant="secondary"
@@ -431,7 +429,7 @@ function submitDiscard() {
                     <h3 class="text-sm font-semibold text-gray-800">Jadwal yang Akan Dibuat</h3>
                     <p class="mt-0.5 text-xs text-gray-500">
                         Periksa shift dan pos jaga. Gunakan tombol Koreksi untuk mengubah satu baris tanpa mengubah
-                        pola rotasi. Jadwal belum tersimpan sampai Anda menekan "Buat Jadwal".
+                        pola rotasi. Jadwal belum tersimpan sampai Anda menekan "Simpan Jadwal & Absensi".
                     </p>
                 </div>
 

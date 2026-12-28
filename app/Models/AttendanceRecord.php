@@ -225,6 +225,17 @@ class AttendanceRecord extends Model
             ->exists();
     }
 
+    public function hasRealAttendanceHistory(): bool
+    {
+        return $this->check_in_at !== null
+            || $this->check_out_at !== null
+            || $this->corrected_check_in_at !== null
+            || $this->corrected_check_out_at !== null
+            || $this->corrected_status !== null
+            || $this->absent_marked_at !== null
+            || $this->hasPendingCorrection();
+    }
+
     public function effectiveCheckInAt(): ?Carbon
     {
         return $this->corrected_check_in_at ?? $this->check_in_at;

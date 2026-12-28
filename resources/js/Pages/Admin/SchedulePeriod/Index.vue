@@ -73,20 +73,14 @@ watch(endDate, () => applyQuery(1));
 
 const createOptions = [
     {
-        title: 'Buat Jadwal Otomatis Beberapa Regu',
-        description: 'Membuat beberapa periode jadwal sekaligus untuk beberapa Regu.',
+        title: 'Buat Jadwal Otomatis',
+        description: 'Membuat periode jadwal untuk satu atau beberapa regu sekaligus.',
         href: '/admin/schedule-period/bulk-create',
         icon: SquaresPlusIcon,
     },
     {
-        title: 'Buat Jadwal Otomatis Satu Regu',
-        description: 'Membuat satu periode jadwal hanya untuk satu Regu.',
-        href: '/admin/schedule-period/create',
-        icon: CalendarDaysIcon,
-    },
-    {
         title: 'Buat Jadwal Manual',
-        description: 'Membuat satu periode jadwal dengan mengisi jadwal Satpam secara manual satu per satu.',
+        description: 'Membuat periode jadwal dengan mengisi jadwal Satpam secara manual satu per satu.',
         href: '/admin/schedule-period/manual-create',
         icon: PencilSquareIcon,
     },

@@ -56,12 +56,8 @@ const operationalNav = computed(() => [
 ]);
 
 const attendanceNav = computed(() => [
-    { label: 'Status Absensi', href: '/admin/attendance/readiness' },
     { label: 'Data Absensi', href: '/admin/attendance-record' },
     { label: 'Pengajuan Koreksi', href: '/admin/attendance-correction' },
-    ...(user.value?.role === 'superadmin'
-        ? [{ label: 'Pengaturan Absensi', href: '/admin/attendance-setting' }]
-        : []),
 ]);
 
 const assetMonitoringNav = [
