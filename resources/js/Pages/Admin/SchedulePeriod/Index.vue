@@ -146,7 +146,7 @@ const createOptions = [
                     </button>
                 </div>
 
-                <div class="grid gap-3 p-5 sm:grid-cols-3">
+                <div class="grid gap-3 p-5 sm:grid-cols-2">
                     <Link
                         v-for="option in createOptions"
                         :key="option.href"
