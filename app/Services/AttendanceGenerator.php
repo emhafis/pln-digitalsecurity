@@ -273,17 +273,21 @@ class AttendanceGenerator
         $effectivePostId = $schedule->security_post_id ?? $period->security_post_id;
         $workDate = $schedule->date->toDateString();
 
-        $isWorking = $shift->type === Shift::TYPE_WORKING;
+        $shiftType = $schedule->resolvedShiftType() ?? $shift?->type;
+        $shiftStart = $schedule->resolvedShiftStartTime() ?? $shift?->start_time;
+        $shiftEnd = $schedule->resolvedShiftEndTime() ?? $shift?->end_time;
+        $shiftEndDayOffset = $schedule->resolvedShiftEndDayOffset();
+        $isWorking = $shiftType === Shift::TYPE_WORKING;
 
-        $scheduledStart = $isWorking
-            ? AttendanceClock::scheduledStart($workDate, (string) $shift->start_time)
+        $scheduledStart = $isWorking && $shiftStart
+            ? AttendanceClock::scheduledStart($workDate, (string) $shiftStart)
             : null;
 
-        $scheduledEnd = $isWorking
+        $scheduledEnd = $isWorking && $shiftEnd
             ? AttendanceClock::scheduledEnd(
                 $workDate,
-                (string) $shift->end_time,
-                (int) $shift->end_day_offset
+                (string) $shiftEnd,
+                (int) $shiftEndDayOffset
             )
             : null;
 
@@ -301,12 +305,12 @@ class AttendanceGenerator
             'security_team_id' => $period->security_team_id,
             'security_team_name' => $team?->name ?? $period->security_team_name ?? '-',
             'security_post_name' => $post?->name ?? '-',
-            'shift_name' => $shift->name,
-            'shift_code' => $shift->code,
-            'shift_type' => $shift->type,
-            'shift_start_time' => $shift->start_time,
-            'shift_end_time' => $shift->end_time,
-            'shift_end_day_offset' => (int) $shift->end_day_offset,
+            'shift_name' => $schedule->resolvedShiftName() ?? $shift?->name,
+            'shift_code' => $schedule->resolvedShiftCode() ?? $shift?->code,
+            'shift_type' => $shiftType,
+            'shift_start_time' => $shiftStart,
+            'shift_end_time' => $shiftEnd,
+            'shift_end_day_offset' => (int) $shiftEndDayOffset,
             'scheduled_start_at' => $scheduledStart,
             'scheduled_end_at' => $scheduledEnd,
             'post_latitude' => $post?->latitude,

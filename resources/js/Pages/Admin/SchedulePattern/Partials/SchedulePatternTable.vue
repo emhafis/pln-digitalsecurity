@@ -38,7 +38,7 @@ function goToDetail(row) {
         <template #head>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Nama Pola</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Unit</th>
-            <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Siklus</th>
+            <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Rotasi</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Shift Digunakan</th>
             <th class="px-2 py-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Status</th>
             <th class="px-2 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-500">Aksi</th>

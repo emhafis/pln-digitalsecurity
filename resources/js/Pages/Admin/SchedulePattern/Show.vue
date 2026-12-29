@@ -14,7 +14,7 @@ const props = defineProps({
 const info = computed(() => [
     { label: 'Nama Pola', value: props.pattern.name },
     { label: 'Unit', value: props.pattern.unit_name },
-    { label: 'Jumlah Hari Siklus', value: `${props.pattern.cycle_length} hari` },
+    { label: 'Jumlah Hari Rotasi', value: `${props.pattern.cycle_length} hari` },
     { label: 'Status', value: props.pattern.status, badge: true },
     { label: 'Dibuat', value: props.pattern.created_at },
     { label: 'Diperbarui', value: props.pattern.updated_at },
@@ -88,7 +88,7 @@ function destroy() {
                 class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700"
             >
                 Pola ini sudah digunakan oleh {{ pattern.period_members_count }} anggota periode dan
-                {{ pattern.schedules_count }} jadwal. Jumlah hari siklus dan unit tidak dapat diubah.
+                {{ pattern.schedules_count }} jadwal. Jumlah hari rotasi dan unit tidak dapat diubah.
                 Perubahan template tidak akan mengubah jadwal yang sudah tersimpan.
             </div>
 
@@ -126,9 +126,9 @@ function destroy() {
             <Card>
                 <div class="mb-4 flex items-center justify-between gap-3">
                     <div>
-                        <h3 class="text-sm font-semibold text-gray-800">Urutan Siklus</h3>
+                        <h3 class="text-sm font-semibold text-gray-800">Urutan Rotasi</h3>
                         <p class="mt-0.5 text-xs text-gray-500">
-                            {{ pattern.details.length }} hari dari siklus {{ pattern.cycle_length }} hari.
+                            {{ pattern.details.length }} hari dari rotasi {{ pattern.cycle_length }} hari.
                         </p>
                     </div>
                 </div>
@@ -138,6 +138,7 @@ function destroy() {
                         <thead class="bg-gray-50">
                             <tr>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Hari</th>
+                                <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Kode</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Shift</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Pos Jaga</th>
                                 <th class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">Jam</th>
@@ -151,6 +152,7 @@ function destroy() {
                                 class="border-t border-gray-100 odd:bg-white even:bg-gray-50/60"
                             >
                                 <td class="px-4 py-2.5 text-gray-600">Hari {{ detail.day_order }}</td>
+                                <td class="px-4 py-2.5"><span class="inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">{{ detail.code || '-' }}</span></td>
                                 <td class="px-4 py-2.5 text-gray-700">{{ detail.shift_name ?? '-' }} <span v-if="detail.shift_code" class="text-xs text-gray-400">({{ detail.shift_code }})</span></td>
                                 <td class="px-4 py-2.5 text-gray-600">{{ detail.post_name ?? '-' }}</td>
                                 <td class="px-4 py-2.5 text-gray-600">{{ detail.shift_time ?? '-' }}</td>
@@ -161,8 +163,8 @@ function destroy() {
                                 </td>
                             </tr>
                             <tr v-if="pattern.details.length === 0">
-                                <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-500">
-                                    Belum ada detail siklus.
+                                <td colspan="6" class="px-4 py-8 text-center text-sm text-gray-500">
+                                    Belum ada detail rotasi.
                                 </td>
                             </tr>
                         </tbody>

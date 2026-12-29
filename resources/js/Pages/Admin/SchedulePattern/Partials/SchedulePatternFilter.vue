@@ -21,7 +21,7 @@ const sortOpen = ref(false);
 const attributes = [
     { value: 'name', label: 'Nama Pola' },
     { value: 'unit', label: 'Unit' },
-    { value: 'cycle_length', label: 'Hari Siklus' },
+    { value: 'cycle_length', label: 'Hari Rotasi' },
     { value: 'status', label: 'Status' },
     { value: 'dibuat', label: 'Dibuat' },
 ];

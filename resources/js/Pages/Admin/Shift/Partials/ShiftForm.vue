@@ -96,6 +96,9 @@ watch(() => form.type, (value) => {
             <p class="mt-1 text-xs text-gray-500">
                 Kode Shift otomatis: {{ derivedCode }}
             </p>
+            <p class="mt-1 text-xs text-amber-600">
+                Perubahan jam/nama shift berlaku untuk jadwal baru. Jadwal yang sudah dibuat tetap memakai snapshot jam saat jadwal dibuat.
+            </p>
             <InputError :messages="form.errors?.name" />
             <InputError :messages="form.errors?.code" />
         </div>

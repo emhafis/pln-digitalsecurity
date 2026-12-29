@@ -17,10 +17,12 @@ class SchedulePeriodMember extends Model
         'security_id',
         'schedule_pattern_id',
         'start_offset',
+        'sort_order',
     ];
 
     protected $casts = [
         'start_offset' => 'integer',
+        'sort_order' => 'integer',
     ];
 
     public function schedulePeriod(): BelongsTo

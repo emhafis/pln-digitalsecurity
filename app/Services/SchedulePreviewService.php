@@ -366,7 +366,7 @@ class SchedulePreviewService
                         continue;
                     }
 
-                    $existingSchedule->update([
+                    $existingSchedule->update(array_merge([
                         'schedule_period_member_id' => (int) $row['schedule_period_member_id'],
                         'security_id' => (int) $row['security_id'],
                         'shift_id' => (int) $shift->id,
@@ -375,14 +375,14 @@ class SchedulePreviewService
                         'pattern_day_order' => $row['pattern_day_order'] !== null ? (int) $row['pattern_day_order'] : null,
                         'date' => $row['date'],
                         'updated_by' => $actor->id,
-                    ]);
+                    ], Schedule::snapshotFromShift($shift)));
 
                     $updated++;
 
                     continue;
                 }
 
-                Schedule::create([
+                Schedule::create(array_merge([
                     'schedule_period_id' => (int) $period->id,
                     'schedule_period_member_id' => (int) $row['schedule_period_member_id'],
                     'security_id' => (int) $row['security_id'],
@@ -393,7 +393,7 @@ class SchedulePreviewService
                     'date' => $row['date'],
                     'source' => Schedule::SOURCE_SYSTEM_GENERATED,
                     'created_by' => $actor->id,
-                ]);
+                ], Schedule::snapshotFromShift($shift)));
 
                 $created++;
             }

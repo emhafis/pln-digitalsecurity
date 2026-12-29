@@ -109,6 +109,41 @@ class AttendanceGeneratorTest extends AttendanceTestCase
         $this->assertSame(0, AttendanceRecord::query()->count());
     }
 
+
+    public function test_master_shift_time_change_does_not_affect_existing_schedule_or_attendance(): void
+    {
+        $this->makeContext();
+        $this->makeSchedule($this->shift);
+
+        $result = $this->generate();
+        $this->assertTrue($result['ready']);
+
+        $schedule = \App\Models\Schedule::query()->firstOrFail();
+        $record = AttendanceRecord::query()->where('schedule_id', $schedule->id)->firstOrFail();
+
+        $this->assertSame('07:00:00', $schedule->shift_start_time);
+        $this->assertSame('15:00:00', $schedule->shift_end_time);
+        $this->assertSame('2026-11-02 00:00:00', $record->scheduled_start_at?->toDateTimeString());
+        $this->assertSame('2026-11-02 08:00:00', $record->scheduled_end_at?->toDateTimeString());
+
+        $this->shift->update([
+            'start_time' => '09:00:00',
+            'end_time' => '17:00:00',
+        ]);
+
+        $second = $this->generate();
+        $this->assertTrue($second['ready']);
+        $this->assertSame(0, $second['created']);
+        $this->assertSame(1, $second['unchanged']);
+
+        $schedule->refresh();
+        $record->refresh();
+
+        $this->assertSame('07:00:00', $schedule->shift_start_time);
+        $this->assertSame('15:00:00', $schedule->shift_end_time);
+        $this->assertSame('2026-11-02 00:00:00', $record->scheduled_start_at?->toDateTimeString());
+        $this->assertSame('2026-11-02 08:00:00', $record->scheduled_end_at?->toDateTimeString());
+    }
     public function test_locked_snapshot_is_not_synced_after_check_in(): void
     {
         $this->makeContext();

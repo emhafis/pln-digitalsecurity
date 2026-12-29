@@ -202,6 +202,12 @@ class ManualScheduleService
                         'date' => $dateString,
                         'shift_id' => $shiftId,
                         'security_post_id' => $postId,
+                        'shift_name' => $shift->name,
+                        'shift_code' => $shift->code,
+                        'shift_type' => $shift->type,
+                        'shift_start_time' => $shift->start_time,
+                        'shift_end_time' => $shift->end_time,
+                        'shift_end_day_offset' => (int) ($shift->end_day_offset ?? 0),
                     ];
                 }
 
@@ -249,6 +255,12 @@ class ManualScheduleService
                         'schedule_period_member_id' => $memberIdBySecurity[$row['security_id']],
                         'security_id' => $row['security_id'],
                         'shift_id' => $row['shift_id'],
+                        'shift_name' => $row['shift_name'],
+                        'shift_code' => $row['shift_code'],
+                        'shift_type' => $row['shift_type'],
+                        'shift_start_time' => $row['shift_start_time'],
+                        'shift_end_time' => $row['shift_end_time'],
+                        'shift_end_day_offset' => (int) ($row['shift_end_day_offset'] ?? 0),
                         'security_post_id' => $row['security_post_id'],
                         'schedule_pattern_id' => null,
                         'pattern_day_order' => null,

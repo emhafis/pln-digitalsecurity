@@ -14,6 +14,7 @@ class SchedulePatternDetail extends Model
     protected $fillable = [
         'schedule_pattern_id',
         'day_order',
+        'code',
         'shift_id',
         'security_post_id',
     ];

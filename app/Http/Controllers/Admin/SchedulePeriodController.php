@@ -311,6 +311,7 @@ class SchedulePeriodController extends Controller
             'teams.*.members.*.schedule_pattern_id' => ['nullable', 'integer', 'exists:schedule_patterns,id'],
             'teams.*.members.*.start_offset' => ['nullable', 'integer', 'min:0'],
             'teams.*.members.*.rotation_day' => ['nullable', 'integer', 'min:1'],
+            'teams.*.members.*.sort_order' => ['nullable', 'integer', 'min:0'],
         ]);
 
         $post = null;
@@ -401,6 +402,11 @@ class SchedulePeriodController extends Controller
                 (int) $validated['unit_id'],
                 $team
             );
+            usort($members, fn ($a, $b) => ((int) ($a['sort_order'] ?? 0)) <=> ((int) ($b['sort_order'] ?? 0)));
+            $members = array_values(array_map(function ($member, $index) {
+                $member['sort_order'] = $index;
+                return $member;
+            }, $members, array_keys($members)));
 
             $preparedTeams[] = [
                 'team' => $team,
@@ -443,7 +449,8 @@ class SchedulePeriodController extends Controller
                         'created_by' => $request->user()->id,
                     ]);
 
-                    foreach ($prepared['members'] as $member) {
+                    foreach (array_values($prepared['members']) as $index => $member) {
+                        $member['sort_order'] = $member['sort_order'] ?? $index;
                         $period->members()->create($member);
                     }
 
@@ -610,6 +617,7 @@ class SchedulePeriodController extends Controller
                 'unit',
                 'securityPost',
                 'securityTeam',
+                'members' => fn ($query) => $query->orderBy('sort_order')->orderBy('id'),
                 'members.security',
                 'members.schedulePattern',
             ])
@@ -635,8 +643,8 @@ class SchedulePeriodController extends Controller
                 'security_id' => $schedule->security_id,
                 'full_name' => $schedule->security?->full_name ?? '-',
                 'shift_id' => $schedule->shift_id,
-                'shift_name' => $schedule->shift?->name,
-                'shift_time' => $this->shiftTime($schedule->shift),
+                'shift_name' => $schedule->resolvedShiftName(),
+                'shift_time' => $this->shiftTime($schedule),
                 'security_post_id' => $schedule->security_post_id,
                 'post_name' => $schedule->securityPost?->name ?? $period->securityPost?->name,
                 'pattern_day_order' => $schedule->pattern_day_order,
@@ -762,18 +770,17 @@ class SchedulePeriodController extends Controller
 
             $isManualPeriod = ($lockedPeriod->method ?? SchedulePeriod::METHOD_ROTATION) === SchedulePeriod::METHOD_MANUAL;
 
+            $newShift = Shift::query()->find((int) $validated['shift_id']);
+            if ($newShift === null) {
+                throw ValidationException::withMessages([
+                    'shift_id' => 'Shift pengganti tidak ditemukan.',
+                ]);
+            }
+
             $newPostId = null;
             $postInput = $validated['security_post_id'] ?? null;
 
             if ($isManualPeriod) {
-                $newShift = Shift::query()->find($validated['shift_id']);
-
-                if ($newShift === null) {
-                    throw ValidationException::withMessages([
-                        'shift_id' => 'Shift pengganti tidak ditemukan.',
-                    ]);
-                }
-
                 if ($newShift->isDayOff()) {
                     if ($postInput !== null && $postInput !== '') {
                         throw ValidationException::withMessages([
@@ -810,7 +817,7 @@ class SchedulePeriodController extends Controller
             }
 
             $oldShiftId = $schedule->shift_id;
-            $oldShiftName = $schedule->shift?->name;
+            $oldShiftName = $schedule->resolvedShiftName();
             $oldPostId = $schedule->security_post_id;
             $oldPostName = $schedule->securityPost?->name;
 
@@ -819,7 +826,7 @@ class SchedulePeriodController extends Controller
                 'source' => Schedule::SOURCE_ADJUSTMENT,
                 'notes' => trim($validated['notes']),
                 'updated_by' => $request->user()->id,
-            ];
+            ] + Schedule::snapshotFromShift($newShift);
 
             if ($isManualPeriod) {
                 $updatePayload['security_post_id'] = $newPostId;
@@ -895,14 +902,21 @@ class SchedulePeriodController extends Controller
             ->with('success', 'Jadwal berhasil disesuaikan secara manual.');
     }
 
-    private function shiftTime(?Shift $shift): ?string
+        private function shiftTime(Schedule|Shift|null $source): ?string
     {
-        if ($shift === null || ! $shift->start_time || ! $shift->end_time) {
+        if ($source === null) {
             return null;
         }
 
-        return substr($shift->start_time, 0, 5).' - '.substr($shift->end_time, 0, 5)
-            .($shift->end_day_offset ? ' (+1 hari)' : '');
+        $start = $source instanceof Schedule ? $source->resolvedShiftStartTime() : $source->start_time;
+        $end = $source instanceof Schedule ? $source->resolvedShiftEndTime() : $source->end_time;
+        $offset = $source instanceof Schedule ? $source->resolvedShiftEndDayOffset() : (int) ($source->end_day_offset ?? 0);
+
+        if (! $start || ! $end) {
+            return null;
+        }
+
+        return substr((string) $start, 0, 5).'-'.substr((string) $end, 0, 5).($offset ? ' (+1 hari)' : '');
     }
 
     /**
@@ -915,6 +929,7 @@ class SchedulePeriodController extends Controller
                 'unit',
                 'securityPost',
                 'securityTeam',
+                'members' => fn ($query) => $query->orderBy('sort_order')->orderBy('id'),
                 'members.security',
                 'members.schedulePattern',
             ])
@@ -1641,18 +1656,24 @@ class SchedulePeriodController extends Controller
         string $startDate
     ): array {
         if ($request->exists('members')) {
-            return $this->validateMemberRows(
+            $members = $this->validateMemberRows(
                 (array) $request->input('members', []),
                 $unitId,
                 $team
             );
+            usort($members, fn ($a, $b) => ((int) ($a['sort_order'] ?? 0)) <=> ((int) ($b['sort_order'] ?? 0)));
+            return array_values(array_map(function ($member, $index) {
+                $member['sort_order'] = $index;
+                return $member;
+            }, $members, array_keys($members)));
         }
 
         if ($source !== null) {
-            $rows = $source->members->map(fn ($member) => [
+            $rows = $source->members->map(fn ($member, $index) => [
                 'security_id' => $member->security_id,
                 'schedule_pattern_id' => $member->schedule_pattern_id,
                 'start_offset' => $member->start_offset,
+                'sort_order' => $member->sort_order ?? $index,
             ])->all();
 
             return $this->validateMemberRows($rows, $unitId, $team);
@@ -1770,6 +1791,7 @@ class SchedulePeriodController extends Controller
                 'security_id' => $securityId,
                 'schedule_pattern_id' => $patternId,
                 'start_offset' => $startOffset,
+                'sort_order' => (int) ($row['sort_order'] ?? $index),
             ];
         }
 
@@ -1795,12 +1817,13 @@ class SchedulePeriodController extends Controller
             ->get()
             ->filter(fn ($member) => $member->security !== null && $team->acceptsSecurity($member->security))
             ->sortBy(fn ($member) => $member->security->full_name)
-            ->map(fn ($member) => [
+            ->values()
+            ->map(fn ($member, $index) => [
                 'security_id' => (int) $member->security_id,
                 'schedule_pattern_id' => null,
                 'start_offset' => 0,
+                'sort_order' => $index,
             ])
-            ->values()
             ->all();
     }
 
@@ -2346,7 +2369,10 @@ class SchedulePeriodController extends Controller
                 'label' => $team->code.' - '.$team->name.($team->is_active ? '' : ' (Nonaktif)'),
                 'unit_id' => $team->unit_id,
                 'is_active' => $team->is_active,
-                'memberships' => $team->members->map(fn ($member) => [
+                'memberships' => $team->members
+                    ->sortBy(fn ($member) => $member->security?->full_name ?? '')
+                    ->values()
+                    ->map(fn ($member) => [
                     'security_id' => $member->security_id,
                     'joined_at' => $member->joined_at?->format('Y-m-d'),
                     'left_at' => $member->left_at?->format('Y-m-d'),

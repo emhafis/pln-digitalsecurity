@@ -9,6 +9,7 @@ import FlashMessage from '@/Components/Admin/FlashMessage.vue';
 import CalendarFilter from './Partials/CalendarFilter.vue';
 import CalendarGrid from './Partials/CalendarGrid.vue';
 import CalendarTable from './Partials/CalendarTable.vue';
+import CalendarMatrix from './Partials/CalendarMatrix.vue';
 import AdjustScheduleModal from './Partials/AdjustScheduleModal.vue';
 
 const props = defineProps({
@@ -173,12 +174,12 @@ watch(view, scheduleApply);
 
             <FlashMessage />
 
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <!-- <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div v-for="item in summary" :key="item.label" class="rounded-xl border border-gray-200 bg-white px-4 py-3">
                     <p class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">{{ item.label }}</p>
                     <p class="mt-1 text-lg font-semibold text-gray-900">{{ item.value }}</p>
                 </div>
-            </div>
+            </div> -->
 
             <Card>
                 <div
@@ -228,6 +229,14 @@ watch(view, scheduleApply);
                         >
                             Daftar
                         </button>
+                        <button
+                            type="button"
+                            class="rounded px-3 py-1 text-xs font-medium transition"
+                            :class="view === 'table' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'"
+                            @click="setView('table')"
+                        >
+                            Tabel
+                        </button>
                     </div>
                 </div>
 
@@ -267,6 +276,13 @@ watch(view, scheduleApply);
                         :days="days"
                         :leading-blanks="leading_blanks"
                         :rows-by-date="rowsByDate"
+                        @select="openDetail"
+                    />
+
+                    <CalendarMatrix
+                        v-else-if="view === 'table'"
+                        :days="days"
+                        :rows="rows"
                         @select="openDetail"
                     />
 

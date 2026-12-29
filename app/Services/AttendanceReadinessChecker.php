@@ -113,7 +113,7 @@ class AttendanceReadinessChecker
             ->get();
 
         $hasWorkingSchedules = $schedules->contains(function (Schedule $schedule) {
-            return $schedule->shift?->type === Shift::TYPE_WORKING;
+            return ($schedule->resolvedShiftType() ?? $schedule->shift?->type) === Shift::TYPE_WORKING;
         });
 
         $issues = [];
@@ -230,18 +230,6 @@ class AttendanceReadinessChecker
         $effectivePost = $schedule->securityPost ?? $period->securityPost;
         $effectivePostId = $schedule->security_post_id ?? $period->security_post_id;
 
-        if ($effectivePostId === null || $effectivePost === null) {
-            $issues[] = $issue(
-                'invalid_schedule_relation',
-                "{$name} ({$dateLabel}): Pos Jaga jadwal/periode tidak ditemukan."
-            );
-        } elseif ((int) $effectivePost->unit_id !== (int) $period->unit_id) {
-            $issues[] = $issue(
-                'invalid_schedule_relation',
-                "{$name} ({$dateLabel}): Pos Jaga {$effectivePost->name} bukan milik unit periode."
-            );
-        }
-
         // Team is optional for historical periods whose team was permanently deleted.
         // For periods that still have a team reference, keep strict validation.
         if ($period->security_team_id !== null) {
@@ -273,8 +261,29 @@ class AttendanceReadinessChecker
         }
 
         $shift = $schedule->shift;
+        $shiftType = $schedule->resolvedShiftType() ?? $shift?->type;
+        $shiftName = $schedule->resolvedShiftName() ?? $shift?->name ?? 'Shift';
+        $shiftStart = $schedule->resolvedShiftStartTime() ?? $shift?->start_time;
+        $shiftEnd = $schedule->resolvedShiftEndTime() ?? $shift?->end_time;
+        $shiftOffset = $schedule->resolvedShiftEndDayOffset();
 
-        if ($shift === null) {
+        // Day off / Lepas Dinas tidak butuh pos jaga.
+        $isDayOffShift = $shiftType === Shift::TYPE_DAY_OFF || $schedule->isDayOffShift();
+        if (! $isDayOffShift) {
+            if ($effectivePostId === null || $effectivePost === null) {
+                $issues[] = $issue(
+                    'invalid_schedule_relation',
+                    "{$name} ({$dateLabel}): Pos Jaga jadwal/periode tidak ditemukan."
+                );
+            } elseif ((int) $effectivePost->unit_id !== (int) $period->unit_id) {
+                $issues[] = $issue(
+                    'invalid_schedule_relation',
+                    "{$name} ({$dateLabel}): Pos Jaga {$effectivePost->name} bukan milik unit periode."
+                );
+            }
+        }
+
+        if ($shift === null && $schedule->resolvedShiftName() === null) {
             $issues[] = $issue(
                 'invalid_shift',
                 "{$name} ({$dateLabel}): shift pada jadwal tidak ditemukan."
@@ -283,26 +292,26 @@ class AttendanceReadinessChecker
             return $issues;
         }
 
-        if (! in_array($shift->type, [Shift::TYPE_WORKING, Shift::TYPE_DAY_OFF], true)) {
+        if ($shiftType !== null && ! in_array($shiftType, [Shift::TYPE_WORKING, Shift::TYPE_DAY_OFF], true)) {
             $issues[] = $issue(
                 'invalid_shift',
-                "{$name} ({$dateLabel}): jenis shift {$shift->name} tidak valid."
+                "{$name} ({$dateLabel}): jenis shift {$shiftName} tidak valid."
             );
 
             return $issues;
         }
 
-        if ((int) $shift->unit_id !== (int) $period->unit_id) {
+        if ($shift !== null && (int) $shift->unit_id !== (int) $period->unit_id) {
             $issues[] = $issue(
                 'invalid_shift',
-                "{$name} ({$dateLabel}): shift {$shift->name} bukan milik unit periode."
+                "{$name} ({$dateLabel}): shift {$shiftName} bukan milik unit periode."
             );
 
             return $issues;
         }
 
-        if ($shift->type === Shift::TYPE_WORKING) {
-            $timeIssue = $this->workingTimeIssue($shift);
+        if ($shiftType === Shift::TYPE_WORKING) {
+            $timeIssue = $this->workingTimeIssue($shiftStart, $shiftEnd, $shiftOffset);
 
             if ($timeIssue !== null) {
                 $issues[] = $issue(
@@ -322,24 +331,24 @@ class AttendanceReadinessChecker
         return $issues;
     }
 
-    private function workingTimeIssue(Shift $shift): ?string
+    private function workingTimeIssue(mixed $startTime, mixed $endTime, int $offset): ?string
     {
-        if ($shift->start_time === null || $shift->start_time === ''
-            || $shift->end_time === null || $shift->end_time === '') {
+        if ($startTime === null || $startTime === ''
+            || $endTime === null || $endTime === '') {
             return 'shift kerja belum memiliki jam mulai dan jam selesai.';
         }
 
-        $offset = (int) $shift->end_day_offset;
+        $offset = (int) $offset;
 
         if (! in_array($offset, [0, 1], true)) {
             return 'penanda lintas hari shift tidak valid.';
         }
 
-        if ($offset === 0 && $shift->end_time <= $shift->start_time) {
+        if ($offset === 0 && $endTime <= $startTime) {
             return 'jam selesai harus lebih akhir dari jam mulai.';
         }
 
-        if ($offset === 1 && $shift->end_time > $shift->start_time) {
+        if ($offset === 1 && $endTime > $startTime) {
             return 'jam selesai shift lintas hari tidak boleh lebih besar dari jam mulai.';
         }
 

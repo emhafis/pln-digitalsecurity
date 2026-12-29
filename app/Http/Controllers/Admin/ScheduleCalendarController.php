@@ -43,7 +43,9 @@ class ScheduleCalendarController extends Controller
             $status = '';
         }
 
-        $view = $request->query('view') === 'list' ? 'list' : 'calendar';
+        $view = in_array($request->query('view'), ['list', 'table'], true)
+            ? (string) $request->query('view')
+            : 'calendar';
 
         $requiresUnitSelection = false;
 
@@ -116,6 +118,7 @@ class ScheduleCalendarController extends Controller
                 'schedulePeriod.unit:id,unit_name',
                 'schedulePeriod.securityPost:id,unit_id,post_code,name',
                 'schedulePeriod.securityTeam:id,code,name',
+                'schedulePattern.details:id,schedule_pattern_id,day_order,code',
                 'updater:id,name',
             ])
             ->whereDate('schedules.date', '>=', $monthStart->toDateString())
@@ -223,6 +226,13 @@ class ScheduleCalendarController extends Controller
         $period = $schedule->schedulePeriod;
         $shift = $schedule->shift;
 
+        $rotationCode = null;
+        if ($schedule->schedule_pattern_id !== null && $schedule->pattern_day_order !== null) {
+            $rotationCode = $schedule->schedulePattern?->details
+                ?->firstWhere('day_order', (int) $schedule->pattern_day_order)
+                ?->code;
+        }
+
         return [
             'id' => $schedule->id,
             'date' => $schedule->date->toDateString(),
@@ -232,12 +242,14 @@ class ScheduleCalendarController extends Controller
             'full_name' => $schedule->security?->full_name ?? '-',
             'registration_number' => $schedule->security?->registration_number,
             'shift_id' => $schedule->shift_id,
-            'shift_name' => $shift?->name,
-            'shift_code' => $shift?->code,
+            'shift_name' => $schedule->resolvedShiftName(),
+            'shift_code' => $schedule->resolvedShiftCode(),
+            'rotation_code' => $rotationCode,
+            'pattern_day_order' => $schedule->pattern_day_order,
             'shift_color' => $shift?->color,
-            'shift_time' => $this->shiftTime($shift),
-            'end_day_offset' => (int) ($shift?->end_day_offset ?? 0),
-            'is_off' => $this->isOffShift($shift),
+            'shift_time' => $this->shiftTime($schedule),
+            'end_day_offset' => $schedule->resolvedShiftEndDayOffset(),
+            'is_off' => $this->isOffShift($schedule),
             'security_post_id' => $schedule->security_post_id,
             'is_manual' => ($period?->method ?? SchedulePeriod::METHOD_ROTATION) === SchedulePeriod::METHOD_MANUAL,
             'has_patrol_activity' => $hasPatrolActivity,
@@ -264,15 +276,27 @@ class ScheduleCalendarController extends Controller
     private function legend($schedules): array
     {
         return $schedules
-            ->map(fn (Schedule $schedule) => $schedule->shift)
+            ->map(function (Schedule $schedule) {
+                $shift = $schedule->shift;
+                if ($shift === null && $schedule->shift_id === null) {
+                    return null;
+                }
+                return (object) [
+                    'id' => $schedule->shift_id ?? $shift?->id,
+                    'name' => $schedule->resolvedShiftName(),
+                    'code' => $schedule->resolvedShiftCode(),
+                    'color' => $shift?->color,
+                    'is_off' => $this->isOffShift($schedule),
+                ];
+            })
             ->filter()
             ->unique('id')
-            ->map(fn (Shift $shift) => [
+            ->map(fn (object $shift) => [
                 'id' => $shift->id,
                 'name' => $shift->name,
                 'code' => $shift->code,
                 'color' => $shift->color,
-                'is_off' => $this->isOffShift($shift),
+                'is_off' => $shift->is_off,
             ])
             ->sortBy('name')
             ->values()
@@ -305,33 +329,47 @@ class ScheduleCalendarController extends Controller
         return $days;
     }
 
-    private function shiftTime(?Shift $shift): ?string
+        private function shiftTime(Schedule|Shift|null $source): ?string
     {
-        if ($shift === null || ! $shift->start_time || ! $shift->end_time) {
+        if ($source === null) {
             return null;
         }
 
-        return substr($shift->start_time, 0, 5).' - '.substr($shift->end_time, 0, 5)
-            .($shift->end_day_offset ? ' (+1 hari)' : '');
+        $start = $source instanceof Schedule ? $source->resolvedShiftStartTime() : $source->start_time;
+        $end = $source instanceof Schedule ? $source->resolvedShiftEndTime() : $source->end_time;
+        $offset = $source instanceof Schedule ? $source->resolvedShiftEndDayOffset() : (int) ($source->end_day_offset ?? 0);
+
+        if (! $start || ! $end) {
+            return null;
+        }
+
+        return substr((string) $start, 0, 5).' - '.substr((string) $end, 0, 5)
+            .($offset ? ' (+1 hari)' : '');
     }
 
-    private function isOffShift(?Shift $shift): bool
+        private function isOffShift(Schedule|Shift|null $source): bool
     {
-        if ($shift === null) {
+        if ($source === null) {
             return false;
         }
 
-        if (method_exists($shift, 'isDayOff') && $shift->isDayOff()) {
+        if ($source instanceof Schedule) {
+            return $source->isDayOffShift();
+        }
+
+        if (method_exists($source, 'isDayOff') && $source->isDayOff()) {
             return true;
         }
 
-        if (($shift->type ?? null) === Shift::TYPE_DAY_OFF) {
+        if (($source->type ?? null) === Shift::TYPE_DAY_OFF) {
             return true;
         }
 
-        $haystack = Str::lower(trim(($shift->name ?? '').' '.($shift->code ?? '')));
+        $haystack = Str::lower(trim(($source->name ?? '').' '.($source->code ?? '')));
 
-        return Str::contains($haystack, ['libur', 'off', 'lepas']);
+        return str_contains($haystack, 'lepas')
+            || str_contains($haystack, 'libur')
+            || str_contains($haystack, 'off');
     }
 
     private function monthLabel(Carbon $date): string

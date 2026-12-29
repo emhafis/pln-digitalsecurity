@@ -61,7 +61,7 @@ watch(activeStatus, () => applyQuery(1));
         <div class="space-y-6">
             <PageHeader
                 title="Pola Rotasi"
-                description="Kelola template siklus shift satpam berdasarkan unit."
+                description="Kelola template rotasi shift satpam berdasarkan unit."
                 :breadcrumb="[
                     { label: 'Pola Rotasi', href: '/admin/schedule-pattern' },
                     { label: 'Main' },

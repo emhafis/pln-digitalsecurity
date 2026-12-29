@@ -125,29 +125,32 @@ function boxTitle(detail) {
         <span
             v-for="detail in orderedDetails"
             :key="detail.day_order"
-            class="inline-flex min-h-[3rem] w-[6.5rem] shrink-0 flex-col rounded-md border px-2 py-1 leading-tight"
+            class="inline-flex min-h-[3.1rem] w-[6.75rem] shrink-0 flex-col rounded-lg border px-2.5 py-1.5 leading-tight shadow-[0_1px_1px_rgba(15,23,42,0.03)]"
             :class="toneClasses[shiftTone(detail)].box"
             :title="boxTitle(detail)"
         >
-            <span
-                class="text-[10px] font-medium"
-                :class="toneClasses[shiftTone(detail)].date"
-            >
-                {{ detail.date_label }}
+            <span class="flex items-center justify-between gap-1">
+                <span
+                    class="text-[10px] font-medium tracking-wide"
+                    :class="toneClasses[shiftTone(detail)].date"
+                >
+                    {{ detail.date_label }}
+                </span>
+                <span class="h-1.5 w-1.5 rounded-full" :class="toneClasses[shiftTone(detail)].dot" />
             </span>
             <span
-                class="truncate text-[11px] font-semibold"
+                class="mt-0.5 truncate text-[11px] font-semibold"
                 :class="toneClasses[shiftTone(detail)].shift"
             >
                 {{ detail.shift_name || '-' }}
             </span>
             <span
                 v-if="!isDayOff(detail)"
-                class="mt-0.5 truncate text-[9px] text-gray-500"
+                class="mt-0.5 truncate text-[9px] text-slate-400"
             >
                 {{ detail.post_name || '-' }}
             </span>
         </span>
     </div>
-    <p v-else class="text-xs text-gray-500">Pilih pola rotasi untuk melihat preview</p>
+    <p v-else class="text-xs text-slate-500">Pilih pola rotasi untuk melihat preview</p>
 </template>

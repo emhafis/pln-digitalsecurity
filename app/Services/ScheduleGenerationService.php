@@ -44,7 +44,7 @@ class ScheduleGenerationService
         $errors = $this->validatePeriodConfiguration($period, $start, $end);
 
         $members = $period->members
-            ->sortBy(fn (SchedulePeriodMember $member) => $member->security?->full_name ?? '')
+            ->sortBy(fn (SchedulePeriodMember $member) => [(int) ($member->sort_order ?? 0), $member->security?->full_name ?? '', $member->id])
             ->values();
 
         $daysCount = $start !== null && $end !== null && $start->lte($end)
@@ -238,7 +238,7 @@ class ScheduleGenerationService
                     $action = $row['action'];
 
                     if ($action === 'create') {
-                        Schedule::create([
+                        Schedule::create(array_merge([
                             'schedule_period_id' => $lockedPeriod->id,
                             'schedule_period_member_id' => $row['schedule_period_member_id'],
                             'security_id' => $row['security_id'],
@@ -249,7 +249,7 @@ class ScheduleGenerationService
                             'date' => $row['date'],
                             'source' => Schedule::SOURCE_SYSTEM_GENERATED,
                             'created_by' => $actor->id,
-                        ]);
+                        ], $this->shiftSnapshotFromRow($row)));
 
                         $result['created']++;
 
@@ -267,7 +267,7 @@ class ScheduleGenerationService
                             continue;
                         }
 
-                        $schedule->update([
+                        $schedule->update(array_merge([
                             'schedule_period_member_id' => $row['schedule_period_member_id'],
                             'security_id' => $row['security_id'],
                             'shift_id' => $row['shift_id'],
@@ -276,7 +276,7 @@ class ScheduleGenerationService
                             'pattern_day_order' => $row['pattern_day_order'],
                             'date' => $row['date'],
                             'updated_by' => $actor->id,
-                        ]);
+                        ], $this->shiftSnapshotFromRow($row)));
 
                         $result['updated']++;
 
@@ -682,7 +682,23 @@ class ScheduleGenerationService
         }
     }
 
-    private function timeRange(?string $start, ?string $end, int $endDayOffset): ?string
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function shiftSnapshotFromRow(array $row): array
+    {
+        return [
+            'shift_name' => $row['shift_name'] ?? null,
+            'shift_code' => $row['shift_code'] ?? null,
+            'shift_type' => $row['shift_type'] ?? null,
+            'shift_start_time' => $row['shift_start_time'] ?? null,
+            'shift_end_time' => $row['shift_end_time'] ?? null,
+            'shift_end_day_offset' => (int) ($row['shift_end_day_offset'] ?? 0),
+        ];
+    }
+
+    private function timeRange(mixed $start, mixed $end, int $endDayOffset): ?string
     {
         if ($start === null || $start === '' || $end === null || $end === '') {
             return null;

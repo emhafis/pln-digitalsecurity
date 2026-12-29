@@ -1,9 +1,8 @@
-﻿<script setup>
+<script setup>
 import { Link, useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import PageHeader from '@/Components/Admin/PageHeader.vue';
 import Card from '@/Components/Admin/Card.vue';
-import Button from '@/Components/Admin/Button.vue';
 import FlashMessage from '@/Components/Admin/FlashMessage.vue';
 import SchedulePatternForm from './Partials/SchedulePatternForm.vue';
 
@@ -13,23 +12,28 @@ const props = defineProps({
     posts: { type: Array, default: () => [] },
 });
 
-const initialCycleLength = 8;
-
 const form = useForm({
     unit_id: '',
     name: '',
     description: '',
-    cycle_length: initialCycleLength,
+    cycle_length: 1,
     is_active: true,
-    details: Array.from({ length: initialCycleLength }, (_, index) => ({
-        day_order: index + 1,
-        shift_id: '',
-        security_post_id: '',
-    })),
+    details: [
+        { day_order: 1, code: '', code_manual: false, shift_id: '', security_post_id: '' },
+    ],
 });
 
 function submit() {
-    form.post('/admin/schedule-pattern');
+    form.transform((data) => ({
+        ...data,
+        cycle_length: Array.isArray(data.details) ? data.details.length : 0,
+        details: (data.details || []).map((d, i) => ({
+            day_order: i + 1,
+            code: d.code || null,
+            shift_id: d.shift_id || null,
+            security_post_id: d.security_post_id || null,
+        })),
+    })).post('/admin/schedule-pattern');
 }
 </script>
 
@@ -46,24 +50,20 @@ function submit() {
 
             <FlashMessage />
 
-              <Card>
+            <Card>
                 <form @submit.prevent="submit">
-                    <SchedulePatternForm :form="form" :units="units" :shifts="shifts" :posts="posts" />
-
-                <div class="mt-5 flex justify-end gap-2 border-t border-gray-100 pt-4">
-                    <Link
-                        href="/admin/schedule-pattern"
-                        class="inline-flex items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs text-gray-700 transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 focus-visible:ring-offset-2"
-                    >
-                        Batal
-                    </Link>
-                    <Button :disabled="form.processing" type="submit">
-                        Simpan
-                    </Button>
-                </div>
+                    <SchedulePatternForm :form="form" :units="units" :shifts="shifts" :posts="posts">
+                        <template #cancel>
+                            <Link
+                                href="/admin/schedule-pattern"
+                                class="inline-flex items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs text-gray-700 transition hover:bg-gray-50"
+                            >
+                                Batal
+                            </Link>
+                        </template>
+                    </SchedulePatternForm>
                 </form>
             </Card>
         </div>
     </AdminLayout>
 </template>
-

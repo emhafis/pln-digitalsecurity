@@ -93,9 +93,6 @@ class SchedulePatternController extends Controller
         ]);
     }
 
-    /**
-     * Rotation pattern create form.
-     */
     public function create(Request $request): Response
     {
         $scope = $this->unitScope($request);
@@ -111,9 +108,6 @@ class SchedulePatternController extends Controller
         ]);
     }
 
-    /**
-     * Store a newly created rotation pattern with all cycle details.
-     */
     public function store(Request $request): RedirectResponse
     {
         $scope = $this->unitScope($request);
@@ -135,7 +129,6 @@ class SchedulePatternController extends Controller
                 ),
             ],
             'description' => ['nullable', 'string', 'max:2000'],
-            'cycle_length' => ['required', 'integer', 'min:1', 'max:366'],
             'is_active' => ['nullable', 'boolean'],
         ]);
 
@@ -144,8 +137,8 @@ class SchedulePatternController extends Controller
             : true;
 
         $unitId = (int) $validated['unit_id'];
-        $cycleLength = (int) $validated['cycle_length'];
-        $details = $this->validateDetails($request, $unitId, $cycleLength);
+        $details = $this->validateDetails($request, $unitId);
+        $validated['cycle_length'] = count($details);
 
         $pattern = DB::transaction(function () use ($validated, $details) {
             $pattern = SchedulePattern::create($validated);
@@ -171,9 +164,6 @@ class SchedulePatternController extends Controller
             ->with('success', 'Pola rotasi berhasil ditambahkan.');
     }
 
-    /**
-     * Rotation pattern detail.
-     */
     public function show(Request $request, int $id): Response
     {
         $pattern = SchedulePattern::query()
@@ -188,9 +178,6 @@ class SchedulePatternController extends Controller
         ]);
     }
 
-    /**
-     * Rotation pattern edit form.
-     */
     public function edit(Request $request, int $id): Response
     {
         $pattern = SchedulePattern::query()
@@ -210,9 +197,6 @@ class SchedulePatternController extends Controller
         ]);
     }
 
-    /**
-     * Update the specified rotation pattern and its cycle details.
-     */
     public function update(Request $request, int $id): RedirectResponse
     {
         $pattern = SchedulePattern::findOrFail($id);
@@ -231,7 +215,6 @@ class SchedulePatternController extends Controller
                     ->ignore($pattern->id),
             ],
             'description' => ['nullable', 'string', 'max:2000'],
-            'cycle_length' => ['required', 'integer', 'min:1', 'max:366'],
             'is_active' => ['nullable', 'boolean'],
         ]);
 
@@ -241,12 +224,6 @@ class SchedulePatternController extends Controller
 
         $isUsed = $this->isReferenced($pattern);
 
-        if ($isUsed && (int) $validated['cycle_length'] !== (int) $pattern->cycle_length) {
-            throw ValidationException::withMessages([
-                'cycle_length' => 'Jumlah hari siklus tidak dapat diubah karena pola rotasi sudah digunakan pada periode atau jadwal.',
-            ]);
-        }
-
         if ($isUsed && (int) $validated['unit_id'] !== (int) $pattern->unit_id) {
             throw ValidationException::withMessages([
                 'unit_id' => 'Unit pola rotasi tidak dapat diubah karena pola sudah digunakan pada periode atau jadwal.',
@@ -254,8 +231,15 @@ class SchedulePatternController extends Controller
         }
 
         $unitId = (int) $validated['unit_id'];
-        $cycleLength = (int) $validated['cycle_length'];
-        $details = $this->validateDetails($request, $unitId, $cycleLength);
+        $details = $this->validateDetails($request, $unitId);
+
+        if ($isUsed && count($details) !== (int) $pattern->cycle_length) {
+            throw ValidationException::withMessages([
+                'details' => 'Jumlah hari siklus tidak dapat diubah karena pola rotasi sudah digunakan pada periode atau jadwal.',
+            ]);
+        }
+
+        $validated['cycle_length'] = count($details);
 
         $old = $pattern->only(['unit_id', 'name', 'description', 'cycle_length', 'is_active']);
         DB::transaction(function () use ($pattern, $validated, $details) {
@@ -282,9 +266,6 @@ class SchedulePatternController extends Controller
             ->with('success', 'Pola rotasi berhasil diperbarui.');
     }
 
-    /**
-     * Toggle the rotation pattern active status.
-     */
     public function toggle(Request $request, int $id): RedirectResponse
     {
         $pattern = SchedulePattern::findOrFail($id);
@@ -298,9 +279,6 @@ class SchedulePatternController extends Controller
         );
     }
 
-    /**
-     * Remove the specified rotation pattern when it is not referenced.
-     */
     public function destroy(Request $request, int $id): RedirectResponse
     {
         $pattern = SchedulePattern::findOrFail($id);
@@ -335,9 +313,6 @@ class SchedulePatternController extends Controller
             ->with('success', 'Pola rotasi berhasil dihapus.');
     }
 
-    /**
-     * Normalize user input before validation.
-     */
     private function normalizeInput(Request $request): void
     {
         $description = trim((string) $request->input('description', ''));
@@ -351,15 +326,22 @@ class SchedulePatternController extends Controller
     /**
      * Validate the complete ordered cycle details.
      *
-     * @return array<int, array{day_order: int, shift_id: int, security_post_id: int|null}>
+     * @return array<int, array{day_order: int, code: string, shift_id: int, security_post_id: int|null}>
      */
-    private function validateDetails(Request $request, int $unitId, int $cycleLength): array
+    private function validateDetails(Request $request, int $unitId): array
     {
         $details = $request->input('details');
 
-        if (! is_array($details) || count($details) !== $cycleLength) {
+        if (! is_array($details) || count($details) < 1) {
             throw ValidationException::withMessages([
-                'details' => "Jumlah detail pola harus sama dengan {$cycleLength} hari siklus.",
+                'details' => 'Minimal harus ada 1 hari dalam urutan siklus.',
+            ]);
+        }
+
+        $cycleLength = count($details);
+        if ($cycleLength > 366) {
+            throw ValidationException::withMessages([
+                'details' => 'Jumlah hari siklus maksimal 366.',
             ]);
         }
 
@@ -370,6 +352,7 @@ class SchedulePatternController extends Controller
             $index = $day - 1;
 
             $rules["details.{$index}.day_order"] = ['required', 'integer', 'in:'.$day];
+            $rules["details.{$index}.code"] = ['nullable', 'string', 'max:2', 'regex:/^[A-Za-z]{1,2}$/'];
             $rules["details.{$index}.shift_id"] = [
                 'required',
                 'integer',
@@ -387,6 +370,7 @@ class SchedulePatternController extends Controller
 
             $messages["details.{$index}.day_order.required"] = "Urutan hari ke-{$day} wajib diisi.";
             $messages["details.{$index}.day_order.in"] = "Urutan hari ke-{$day} tidak valid atau duplikat.";
+            $messages["details.{$index}.code.regex"] = "Kode hari ke-{$day} harus 1-2 huruf.";
             $messages["details.{$index}.shift_id.required"] = "Shift untuk hari ke-{$day} wajib dipilih.";
             $messages["details.{$index}.shift_id.exists"] = "Shift untuk hari ke-{$day} harus shift aktif dari unit yang sama.";
             $messages["details.{$index}.security_post_id.exists"] = "Pos jaga untuk hari ke-{$day} harus berasal dari unit yang sama.";
@@ -394,10 +378,17 @@ class SchedulePatternController extends Controller
 
         $validated = $request->validate($rules, $messages);
 
-        $shiftTypes = Shift::query()
+        $shifts = Shift::query()
             ->where('unit_id', $unitId)
-            ->get(['id', 'type'])
+            ->get(['id', 'name', 'code', 'type'])
             ->keyBy('id');
+
+        $posts = SecurityPost::query()
+            ->where('unit_id', $unitId)
+            ->get(['id', 'name'])
+            ->keyBy('id');
+
+        $unitName = (string) (Unit::query()->whereKey($unitId)->value('unit_name') ?? '');
 
         $result = [];
 
@@ -406,7 +397,7 @@ class SchedulePatternController extends Controller
             $shiftId = (int) $validated['details'][$index]['shift_id'];
             $postId = $validated['details'][$index]['security_post_id'] ?? null;
             $postId = $postId === '' || $postId === null ? null : (int) $postId;
-            $shift = $shiftTypes->get($shiftId);
+            $shift = $shifts->get($shiftId);
 
             if ($shift !== null && $shift->isDayOff()) {
                 $postId = null;
@@ -416,8 +407,22 @@ class SchedulePatternController extends Controller
                 ]);
             }
 
+            $codeInput = strtoupper(trim((string) ($validated['details'][$index]['code'] ?? '')));
+            if ($codeInput === '') {
+                $codeInput = $this->generateDetailCode(
+                    $shift,
+                    $postId !== null ? $posts->get($postId) : null,
+                    $unitName
+                );
+            }
+            $codeInput = strtoupper(substr(preg_replace('/[^A-Z]/', '', $codeInput) ?? '', 0, 2));
+            if ($codeInput === '') {
+                $codeInput = 'XX';
+            }
+
             $result[] = [
                 'day_order' => $day,
+                'code' => $codeInput,
                 'shift_id' => $shiftId,
                 'security_post_id' => $postId,
             ];
@@ -426,17 +431,75 @@ class SchedulePatternController extends Controller
         return $result;
     }
 
+    private function generateDetailCode(?Shift $shift, ?SecurityPost $post, string $unitName): string
+    {
+        $shiftName = (string) ($shift?->name ?? '');
+        $shiftCode = (string) ($shift?->code ?? '');
+        $isDayOff = $shift?->isDayOff() ?? false;
+        $lower = mb_strtolower($shiftName);
+        if (! $isDayOff) {
+            foreach (['lepas', 'libur', 'off'] as $needle) {
+                if (str_contains($lower, $needle)) {
+                    $isDayOff = true;
+                    break;
+                }
+            }
+        }
+
+        if ($isDayOff || $post === null) {
+            return 'L';
+        }
+
+        $shiftLetter = $this->firstLetter($shiftName !== '' ? $shiftName : $shiftCode);
+        $postLetter = $this->firstPostLetter((string) $post->name, $unitName);
+        $code = strtoupper($shiftLetter.$postLetter);
+        $code = preg_replace('/[^A-Z]/', '', $code) ?? '';
+
+        if ($code === '') {
+            return 'XX';
+        }
+
+        return substr(str_pad($code, 2, 'X'), 0, 2);
+    }
+
+    private function firstPostLetter(string $postName, string $unitName): string
+    {
+        $name = trim($postName);
+        $name = preg_replace('/^\s*pos\b[\s\-:]*/i', '', $name) ?? $name;
+        $unitName = trim($unitName);
+        if ($unitName !== '') {
+            $name = str_ireplace($unitName, ' ', $name);
+        }
+        $name = preg_replace('/\b(unit|ulp|uip|ultg|up2b|up3|uiw)\b/i', ' ', $name) ?? $name;
+
+        return $this->firstLetter($name);
+    }
+
+    private function firstLetter(string $value): string
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return 'X';
+        }
+
+        $parts = preg_split('/[\s\-\/]+/u', $value) ?: [];
+        foreach ($parts as $part) {
+            $part = preg_replace('/[^\p{L}\p{N}]/u', '', $part) ?? '';
+            if ($part === '') {
+                continue;
+            }
+
+            return mb_strtoupper(mb_substr($part, 0, 1));
+        }
+
+        return 'X';
+    }
+
     private function isReferenced(SchedulePattern $pattern): bool
     {
         return $pattern->schedulePeriodMembers()->exists() || $pattern->schedules()->exists();
     }
 
-    /**
-     * Unit scope for the current user.
-     *
-     * - null  => unlimited (superadmin).
-     * - array => allowed unit ids (user unit + descendants), [] when none.
-     */
     private function unitScope(Request $request): ?array
     {
         $user = $request->user();
@@ -456,9 +519,6 @@ class SchedulePatternController extends Controller
         return array_map('intval', $user->unit?->descendantIds() ?? [$user->unit_id]);
     }
 
-    /**
-     * Effective unit filter for the list (scope-safe).
-     */
     private function resolveFilterUnitId(Request $request, ?array $scope): ?int
     {
         if (! $request->query->has('unit_id')) {
@@ -488,9 +548,6 @@ class SchedulePatternController extends Controller
         return $candidate;
     }
 
-    /**
-     * Validation rules for unit_id based on the current unit scope.
-     */
     private function unitIdRules(Request $request): array
     {
         $scope = $this->unitScope($request);
@@ -500,9 +557,6 @@ class SchedulePatternController extends Controller
             : ['integer', Rule::in($scope)];
     }
 
-    /**
-     * Abort when the record lies outside the current unit scope.
-     */
     private function authorizeScope(Request $request, SchedulePattern $pattern): void
     {
         $scope = $this->unitScope($request);
@@ -544,6 +598,7 @@ class SchedulePatternController extends Controller
             'schedules_count' => (int) $pattern->schedules_count,
             'details' => $pattern->details->map(fn ($detail) => [
                 'day_order' => (int) $detail->day_order,
+                'code' => $detail->code,
                 'shift_id' => $detail->shift_id,
                 'shift_code' => $detail->shift?->code,
                 'shift_name' => $detail->shift?->name,
@@ -607,7 +662,7 @@ class SchedulePatternController extends Controller
                 'code' => $shift->code,
                 'type' => $shift->type,
                 'is_day_off' => $shift->isDayOff(),
-                'label' => $shift->code.' — '.$shift->name,
+                'label' => $shift->code.' - '.$shift->name,
                 'time_label' => $this->timeRange(
                     $shift->start_time,
                     $shift->end_time,

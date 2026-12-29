@@ -114,7 +114,7 @@ abstract class AttendanceTestCase extends SchedulingTestCase
         $member ??= $this->member;
         $security ??= $this->security;
 
-        return Schedule::create([
+        return Schedule::create(array_merge([
             'schedule_period_id' => $this->period->id,
             'schedule_period_member_id' => $member->id,
             'security_id' => $security->id,
@@ -124,7 +124,7 @@ abstract class AttendanceTestCase extends SchedulingTestCase
             'date' => $date,
             'source' => Schedule::SOURCE_SYSTEM_GENERATED,
             'created_by' => $this->admin->id,
-        ]);
+        ], Schedule::snapshotFromShift($shift)));
     }
 
     protected function generate(): array

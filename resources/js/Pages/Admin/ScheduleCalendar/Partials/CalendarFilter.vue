@@ -46,7 +46,7 @@ const securityOptions = computed(() => props.securities.filter(
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:flex-wrap">
             <div class="flex items-center gap-2">
                 <TextInput v-model="month" type="month" class="w-40" />
-                <span class="text-xs text-gray-500">{{ count }} jadwal</span>
+                <!-- <span class="text-xs text-gray-500">{{ count }} jadwal</span> -->
             </div>
 
             <SearchSelect

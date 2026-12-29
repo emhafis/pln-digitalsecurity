@@ -291,12 +291,12 @@ class PatrolSessionGenerator
                     'post_code' => $post?->post_code,
                     'unit_name' => (string) $unit->unit_name,
                     'unit_code' => (string) $unit->unit_code,
-                    'shift_name' => (string) $shift->name,
-                    'shift_code' => (string) $shift->code,
-                    'shift_type' => (string) $shift->type,
-                    'shift_start_time' => $shift->start_time,
-                    'shift_end_time' => $shift->end_time,
-                    'shift_end_day_offset' => (int) $shift->end_day_offset,
+                    'shift_name' => (string) ($first->resolvedShiftName() ?? $shift?->name ?? '-'),
+                    'shift_code' => (string) ($first->resolvedShiftCode() ?? $shift?->code ?? ''),
+                    'shift_type' => (string) ($first->resolvedShiftType() ?? $shift?->type ?? ''),
+                    'shift_start_time' => $first->resolvedShiftStartTime() ?? $shift?->start_time,
+                    'shift_end_time' => $first->resolvedShiftEndTime() ?? $shift?->end_time,
+                    'shift_end_day_offset' => (int) $first->resolvedShiftEndDayOffset(),
                     'status' => PatrolSession::STATUS_PENDING,
                     'started_at' => null,
                     'ended_at' => null,
@@ -396,23 +396,27 @@ class PatrolSessionGenerator
         }
 
         $shift = $schedule->shift;
-        if ($shift === null) {
+        $shiftType = $schedule->resolvedShiftType() ?? $shift?->type;
+        $shiftStart = $schedule->resolvedShiftStartTime() ?? $shift?->start_time;
+        $shiftEnd = $schedule->resolvedShiftEndTime() ?? $shift?->end_time;
+
+        if ($shift === null && $schedule->resolvedShiftName() === null) {
             return 'shift not found';
         }
 
-        if (! $shift->is_active) {
+        if ($shift !== null && ! $shift->is_active) {
             return 'shift inactive';
         }
 
-        if ($shift->type === Shift::TYPE_DAY_OFF) {
+        if ($shiftType === Shift::TYPE_DAY_OFF) {
             return 'shift is day_off';
         }
 
-        if ($shift->type !== Shift::TYPE_WORKING) {
+        if ($shiftType !== Shift::TYPE_WORKING) {
             return 'shift type not working';
         }
 
-        if (empty($shift->start_time) || empty($shift->end_time)) {
+        if (empty($shiftStart) || empty($shiftEnd)) {
             return 'working shift missing start/end time';
         }
 
@@ -587,12 +591,12 @@ class PatrolSessionGenerator
                 'post_code' => $post?->post_code,
                 'unit_name' => (string) $unit->unit_name,
                 'unit_code' => (string) $unit->unit_code,
-                'shift_name' => (string) $shift->name,
-                'shift_code' => (string) $shift->code,
-                'shift_type' => (string) $shift->type,
-                'shift_start_time' => $shift->start_time,
-                'shift_end_time' => $shift->end_time,
-                'shift_end_day_offset' => (int) $shift->end_day_offset,
+                'shift_name' => (string) ($schedule->resolvedShiftName() ?? $shift?->name ?? '-'),
+                'shift_code' => (string) ($schedule->resolvedShiftCode() ?? $shift?->code ?? ''),
+                'shift_type' => (string) ($schedule->resolvedShiftType() ?? $shift?->type ?? ''),
+                'shift_start_time' => $schedule->resolvedShiftStartTime() ?? $shift?->start_time,
+                'shift_end_time' => $schedule->resolvedShiftEndTime() ?? $shift?->end_time,
+                'shift_end_day_offset' => (int) $schedule->resolvedShiftEndDayOffset(),
                 'status' => PatrolSession::STATUS_PENDING,
                 'started_at' => null,
                 'ended_at' => null,
@@ -611,12 +615,12 @@ class PatrolSessionGenerator
                 'post_code' => $post?->post_code,
                 'unit_name' => (string) $unit->unit_name,
                 'unit_code' => (string) $unit->unit_code,
-                'shift_name' => (string) $shift->name,
-                'shift_code' => (string) $shift->code,
-                'shift_type' => (string) $shift->type,
-                'shift_start_time' => $shift->start_time,
-                'shift_end_time' => $shift->end_time,
-                'shift_end_day_offset' => (int) $shift->end_day_offset,
+                'shift_name' => (string) ($schedule->resolvedShiftName() ?? $shift?->name ?? '-'),
+                'shift_code' => (string) ($schedule->resolvedShiftCode() ?? $shift?->code ?? ''),
+                'shift_type' => (string) ($schedule->resolvedShiftType() ?? $shift?->type ?? ''),
+                'shift_start_time' => $schedule->resolvedShiftStartTime() ?? $shift?->start_time,
+                'shift_end_time' => $schedule->resolvedShiftEndTime() ?? $shift?->end_time,
+                'shift_end_day_offset' => (int) $schedule->resolvedShiftEndDayOffset(),
             ])->save();
         }
 
