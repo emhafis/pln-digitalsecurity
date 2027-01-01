@@ -118,9 +118,12 @@ class ScheduleCalendarController extends Controller
                 'schedulePeriod.unit:id,unit_name',
                 'schedulePeriod.securityPost:id,unit_id,post_code,name',
                 'schedulePeriod.securityTeam:id,code,name',
+                'schedulePeriodMember:id,schedule_period_id,security_id,sort_order',
                 'schedulePattern.details:id,schedule_pattern_id,day_order,code',
                 'updater:id,name',
             ])
+            ->leftJoin('schedule_period_members as spm', 'spm.id', '=', 'schedules.schedule_period_member_id')
+            ->select('schedules.*')
             ->whereDate('schedules.date', '>=', $monthStart->toDateString())
             ->whereDate('schedules.date', '<=', $monthEnd->toDateString());
 
@@ -158,6 +161,8 @@ class ScheduleCalendarController extends Controller
 
         $schedules = $query
             ->orderBy('schedules.date')
+            ->orderByRaw('CASE WHEN spm.sort_order IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('spm.sort_order')
             ->orderBy('schedules.security_id')
             ->get();
 
@@ -241,6 +246,7 @@ class ScheduleCalendarController extends Controller
             'security_id' => $schedule->security_id,
             'full_name' => $schedule->security?->full_name ?? '-',
             'registration_number' => $schedule->security?->registration_number,
+            'member_sort_order' => $schedule->schedulePeriodMember?->sort_order,
             'shift_id' => $schedule->shift_id,
             'shift_name' => $schedule->resolvedShiftName(),
             'shift_code' => $schedule->resolvedShiftCode(),

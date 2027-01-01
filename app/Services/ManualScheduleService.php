@@ -242,11 +242,12 @@ class ManualScheduleService
 
                 $memberIdBySecurity = [];
 
-                foreach ($members as $member) {
+                foreach ($members as $index => $member) {
                     $snapshot = $period->members()->create([
                         'security_id' => (int) $member->security_id,
                         'schedule_pattern_id' => null,
                         'start_offset' => 0,
+                        'sort_order' => $index,
                     ]);
 
                     $memberIdBySecurity[(int) $member->security_id] = (int) $snapshot->id;

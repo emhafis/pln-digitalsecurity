@@ -18,10 +18,24 @@ const people = computed(() => {
                 security_id: row.security_id,
                 full_name: row.full_name ?? '-',
                 registration_number: row.registration_number ?? '',
+                member_sort_order: row.member_sort_order ?? null,
             });
+        } else {
+            const current = map.get(key);
+            const nextOrder = row.member_sort_order ?? null;
+            if (nextOrder !== null && (current.member_sort_order === null || nextOrder < current.member_sort_order)) {
+                current.member_sort_order = nextOrder;
+            }
         }
     }
-    return Array.from(map.values()).sort((a, b) => a.full_name.localeCompare(b.full_name, 'id'));
+    return Array.from(map.values()).sort((a, b) => {
+        const ao = a.member_sort_order;
+        const bo = b.member_sort_order;
+        if (ao !== null && bo !== null && ao !== bo) return ao - bo;
+        if (ao !== null && bo === null) return -1;
+        if (ao === null && bo !== null) return 1;
+        return a.full_name.localeCompare(b.full_name, 'id');
+    });
 });
 
 const cellMap = computed(() => {
@@ -75,7 +89,7 @@ function onSelect(person, day) {
         <table class="min-w-max w-full border-separate border-spacing-0 text-xs">
             <thead>
                 <tr>
-                    <th class="sticky left-0 z-20 border-b border-r border-gray-200 bg-gray-50 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                    <th class="sticky left-0 z-20 border-b border-r border-gray-200 bg-gray-50 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500 shadow-[2px_0_0_0_rgba(229,231,235,1)]">
                         Satpam
                     </th>
                     <th
@@ -94,8 +108,8 @@ function onSelect(person, day) {
                 </tr>
             </thead>
             <tbody>
-                <tr v-for="person in people" :key="person.key" class="odd:bg-white even:bg-gray-50/30">
-                    <td class="sticky left-0 z-10 border-b border-r border-gray-200 bg-inherit px-3 py-2 text-sm font-medium text-gray-800 whitespace-nowrap">
+                <tr v-for="person in people" :key="person.key" class="group odd:bg-white even:bg-gray-50">
+                    <td class="sticky left-0 z-10 border-b border-r border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-800 whitespace-nowrap shadow-[2px_0_0_0_rgba(229,231,235,1)] group-even:bg-gray-50">
                         <div>{{ person.full_name }}</div>
                         <div v-if="person.registration_number" class="text-[10px] font-normal text-gray-400">{{ person.registration_number }}</div>
                     </td>
