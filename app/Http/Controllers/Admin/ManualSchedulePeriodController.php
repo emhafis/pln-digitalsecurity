@@ -47,9 +47,9 @@ class ManualSchedulePeriodController extends Controller
     }
 
     /**
-     * Store a fully manual schedule period.
+     * Store a draft manual schedule period and redirect to editable preview.
      */
-    public function store(Request $request, ManualScheduleService $service): RedirectResponse
+    public function store(Request $request, ManualScheduleService $service, \App\Services\SchedulePreviewService $previews): RedirectResponse
     {
         $scope = $this->unitScope($request);
 
@@ -82,32 +82,11 @@ class ManualSchedulePeriodController extends Controller
             'security_team_id.exists' => 'Regu harus berada pada unit yang sama dengan periode.',
         ]);
 
-        $period = $service->store($validated, $request->user(), $scope);
+        $prepared = $service->prepare($validated, $request->user(), $scope);
+        $period = $prepared['period'];
+        $preview = $previews->makeManual($period, $prepared['rows'], (int) $request->user()->id);
 
-        app(\App\Services\ActivityLogService::class)->log([
-            'action' => 'created',
-            'module' => 'Periode Jadwal',
-            'description' => 'Membuat periode jadwal manual: '.$period->name,
-            'subject' => $period,
-            'unit_id' => $period->unit_id,
-            'new_values' => [
-                'name' => $period->name,
-                'method' => SchedulePeriod::METHOD_MANUAL,
-                'start_date' => $period->start_date?->toDateString(),
-                'end_date' => $period->end_date?->toDateString(),
-                'status' => $period->status,
-                'security_team_id' => $period->security_team_id,
-                'members_count' => $period->members()->count(),
-                'schedules_count' => $period->schedules()->count(),
-            ],
-        ]);
-
-        $generated = $period->getAttribute('attendance_generation') ?? [];
-        $message = 'Periode jadwal manual berhasil dibuat. Absensi otomatis: '.((int) ($generated['created'] ?? 0)).' dibuat, '.((int) ($generated['synced'] ?? 0)).' disinkronkan.';
-
-        return redirect()
-            ->route('admin.schedule-period.show', $period->id)
-            ->with('success', $message);
+        return redirect()->route('admin.schedule-period.preview', $preview['token']);
     }
 
     /**

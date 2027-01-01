@@ -25,6 +25,47 @@ class SchedulePreviewService
     }
 
     /**
+     * Build a temporary, editable preview for a manually composed draft period.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array<string, mixed>
+     */
+    public function makeManual(SchedulePeriod $period, array $rows, int $userId): array
+    {
+        $period->loadMissing(['unit:id,unit_name', 'securityPost:id,post_code,name', 'securityTeam:id,code,name']);
+        $teamName = $period->securityTeam?->name ?? $period->security_team_name ?? '-';
+
+        $preview = [
+            'token' => Str::random(40),
+            'user_id' => $userId,
+            'mode' => 'manual',
+            'periods' => [[
+                'id' => (int) $period->id,
+                'name' => $period->name,
+                'team_name' => $teamName,
+                'team_code' => $period->security_team_code ?? $period->securityTeam?->code,
+                'unit_id' => (int) $period->unit_id,
+                'unit_name' => $period->unit?->unit_name ?? '-',
+                'post_name' => $period->securityPost?->name ?? '-',
+                'start_date' => $period->start_date?->toDateString(),
+                'start_date_label' => $period->start_date?->locale('id')->translatedFormat('d F Y'),
+                'end_date' => $period->end_date?->toDateString(),
+                'end_date_label' => $period->end_date?->locale('id')->translatedFormat('d F Y'),
+                'days_count' => $period->start_date && $period->end_date ? ((int) $period->start_date->diffInDays($period->end_date) + 1) : 0,
+                'members_count' => (int) $period->members()->count(),
+            ]],
+            'rows' => array_values($rows),
+            'errors' => [],
+            'created_at' => now()->timestamp,
+            'expires_at' => now()->addMinutes(self::TTL_MINUTES)->timestamp,
+        ];
+
+        $this->save($preview);
+
+        return $preview;
+    }
+
+    /**
      * Build a temporary, editable preview for one or more freshly created draft periods.
      *
      * @param  array<int, SchedulePeriod>  $periods
@@ -274,11 +315,7 @@ class SchedulePreviewService
                 ]);
             }
 
-            if ($periods->contains(fn (SchedulePeriod $period) => $period->isManual())) {
-                throw ValidationException::withMessages([
-                    'preview' => 'Periode jadwal manual tidak dapat dikonfirmasi melalui preview generator rotasi.',
-                ]);
-            }
+
 
             $securityIds = collect($preview['rows'])->pluck('security_id')->unique()->values()->all();
             $dates = collect($preview['rows'])->pluck('date')->unique()->values()->all();
@@ -393,6 +430,10 @@ class SchedulePreviewService
                     continue;
                 }
 
+                $source = ($preview['mode'] ?? null) === 'manual' || $period->isManual()
+                    ? Schedule::SOURCE_MANUAL
+                    : Schedule::SOURCE_SYSTEM_GENERATED;
+
                 Schedule::create(array_merge([
                     'schedule_period_id' => (int) $period->id,
                     'schedule_period_member_id' => (int) $row['schedule_period_member_id'],
@@ -402,7 +443,7 @@ class SchedulePreviewService
                     'schedule_pattern_id' => $row['schedule_pattern_id'] !== null ? (int) $row['schedule_pattern_id'] : null,
                     'pattern_day_order' => $row['pattern_day_order'] !== null ? (int) $row['pattern_day_order'] : null,
                     'date' => $row['date'],
-                    'source' => Schedule::SOURCE_SYSTEM_GENERATED,
+                    'source' => $source,
                     'created_by' => $actor->id,
                 ], Schedule::snapshotFromShift($shift)));
 

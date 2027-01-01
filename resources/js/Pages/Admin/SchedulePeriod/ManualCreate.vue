@@ -965,7 +965,7 @@ function submit() {
                                     type="submit"
                                     :disabled="form.processing || !form.unit_id || !form.security_team_id || teamMembers.length === 0 || incompleteCellCount > 0"
                                 >
-                                    {{ form.processing ? 'Menyimpan...' : 'Simpan Jadwal Manual' }}
+                                    {{ form.processing ? 'Memproses...' : 'Lanjutkan ke Preview' }}
                                 </Button>
                             </div>
                         </div>
@@ -1123,8 +1123,8 @@ function submit() {
             <div class="relative z-10 w-full max-w-md rounded-lg bg-white p-5 shadow-xl">
                 <h3 class="text-sm font-semibold text-gray-800">Konfirmasi Simpan</h3>
                 <p class="mt-2 text-xs text-gray-600">
-                    Simpan jadwal manual untuk regu ini? Jadwal dan absensi akan dibuat langsung dan tidak dapat
-                    digenerate ulang oleh generator rotasi.
+                    Lanjutkan ke preview jadwal manual untuk regu ini? Jadwal dan absensi baru dibuat setelah Anda
+                    mengonfirmasi preview.
                 </p>
                 <ul class="mt-3 space-y-1 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">
                     <li>Regu: {{ selectedTeam?.label }}</li>

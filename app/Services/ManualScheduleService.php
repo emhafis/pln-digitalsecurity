@@ -8,8 +8,7 @@ use App\Models\SecurityPost;
 use App\Models\SecurityTeam;
 use App\Models\Shift;
 use App\Models\User;
-use App\Services\AttendanceGenerator;
-use App\Services\AttendanceReadinessChecker;
+
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -18,12 +17,13 @@ use Illuminate\Validation\ValidationException;
 class ManualScheduleService
 {
     /**
-     * Create a one-calendar-month manual schedule period.
+     * Create a draft manual schedule period and build preview rows (no schedules/attendance persisted).
      *
      * @param  array<string, mixed>  $data
      * @param  array<int, int>|null  $scope
+     * @return array{period: SchedulePeriod, rows: array<int, array<string, mixed>>}
      */
-    public function store(array $data, User $actor, ?array $scope): SchedulePeriod
+    public function prepare(array $data, User $actor, ?array $scope): array
     {
         $unitId = (int) $data['unit_id'];
         $teamId = (int) $data['security_team_id'];
@@ -197,6 +197,7 @@ class ManualScheduleService
                         }
                     }
 
+                    $post = $postId !== null ? $posts->get($postId) : null;
                     $prepared[] = [
                         'security_id' => $securityId,
                         'date' => $dateString,
@@ -208,6 +209,8 @@ class ManualScheduleService
                         'shift_start_time' => $shift->start_time,
                         'shift_end_time' => $shift->end_time,
                         'shift_end_day_offset' => (int) ($shift->end_day_offset ?? 0),
+                        'shift_color' => $shift->color,
+                        'post_name' => $post?->name,
                     ];
                 }
 
@@ -249,51 +252,51 @@ class ManualScheduleService
                     $memberIdBySecurity[(int) $member->security_id] = (int) $snapshot->id;
                 }
 
+                $rows = [];
                 foreach ($prepared as $row) {
-                    Schedule::create([
-                        'schedule_period_id' => $period->id,
-                        'schedule_period_member_id' => $memberIdBySecurity[$row['security_id']],
-                        'security_id' => $row['security_id'],
-                        'shift_id' => $row['shift_id'],
-                        'shift_name' => $row['shift_name'],
-                        'shift_code' => $row['shift_code'],
-                        'shift_type' => $row['shift_type'],
-                        'shift_start_time' => $row['shift_start_time'],
-                        'shift_end_time' => $row['shift_end_time'],
-                        'shift_end_day_offset' => (int) ($row['shift_end_day_offset'] ?? 0),
-                        'security_post_id' => $row['security_post_id'],
-                        'schedule_pattern_id' => null,
-                        'pattern_day_order' => null,
+                    $date = Carbon::parse($row['date']);
+                    $shiftTime = $row['shift_start_time'] && $row['shift_end_time']
+                        ? substr((string) $row['shift_start_time'], 0, 5).'-'.substr((string) $row['shift_end_time'], 0, 5).((int) ($row['shift_end_day_offset'] ?? 0) ? ' (+1 hari)' : '')
+                        : null;
+                    $rows[] = [
+                        'key' => $period->id.'|'.$row['security_id'].'|'.$row['date'],
+                        'period_id' => (int) $period->id,
+                        'period_name' => $period->name,
+                        'team_name' => $period->security_team_name ?? $team->name,
+                        'unit_id' => (int) $period->unit_id,
+                        'unit_name' => $period->unit?->unit_name ?? '-',
                         'date' => $row['date'],
-                        'source' => Schedule::SOURCE_MANUAL,
-                        'notes' => null,
-                        'created_by' => $actor->id,
-                        'updated_by' => null,
-                    ]);
+                        'date_label' => $date->locale('id')->translatedFormat('d F Y'),
+                        'weekday' => $date->locale('id')->translatedFormat('l'),
+                        'security_id' => (int) $row['security_id'],
+                        'full_name' => $memberNames->get((int) $row['security_id'], 'Satpam #'.$row['security_id']),
+                        'schedule_period_member_id' => (int) $memberIdBySecurity[$row['security_id']],
+                        'schedule_pattern_id' => null,
+                        'pattern_name' => null,
+                        'pattern_day_order' => null,
+                        'shift_id' => (int) $row['shift_id'],
+                        'shift_name' => $row['shift_name'],
+                        'shift_time' => $shiftTime,
+                        'shift_color' => $row['shift_color'] ?? null,
+                        'security_post_id' => $row['security_post_id'] !== null ? (int) $row['security_post_id'] : null,
+                        'post_name' => $row['post_name'] ?? null,
+                        'original_shift_id' => (int) $row['shift_id'],
+                        'original_shift_name' => $row['shift_name'],
+                        'original_security_post_id' => $row['security_post_id'] !== null ? (int) $row['security_post_id'] : null,
+                        'original_post_name' => $row['post_name'] ?? null,
+                        'action' => 'create',
+                        'edited' => false,
+                    ];
                 }
 
-                $readiness = app(AttendanceReadinessChecker::class)->checkPeriod($period);
-                if (! ($readiness['ready'] ?? false)) {
-                    $messages = collect($readiness['issues'] ?? [])->pluck('message')->filter()->unique()->values()->all();
-                    $summary = $messages !== [] ? implode(' ', array_slice($messages, 0, 5)) : 'Data jadwal belum siap untuk dibuatkan absensi.';
-                    throw ValidationException::withMessages([
-                        'schedules' => 'Jadwal tidak dapat disimpan karena data belum siap untuk absensi otomatis. '.$summary,
-                    ]);
-                }
+                usort($rows, function (array $a, array $b) {
+                    return [$a['date'], $a['full_name']] <=> [$b['date'], $b['full_name']];
+                });
 
-                $generated = app(AttendanceGenerator::class)->generateForLockedPeriod($period, $actor);
-                if (! ($generated['ready'] ?? false)) {
-                    $messages = collect($generated['errors'] ?? [])->filter()->unique()->values()->all();
-                    $summary = $messages !== [] ? implode(' ', $messages) : 'Terjadi masalah saat membuat absensi otomatis.';
-                    throw ValidationException::withMessages([
-                        'schedules' => 'Jadwal tidak dapat disimpan karena absensi otomatis gagal dibuat. '.$summary,
-                    ]);
-                }
-
-                $period->update(['status' => SchedulePeriod::STATUS_ACTIVE]);
-                $period->setAttribute('attendance_generation', $generated);
-
-                return $period;
+                return [
+                    'period' => $period->loadMissing(['unit:id,unit_name', 'securityPost:id,post_code,name', 'securityTeam:id,code,name']),
+                    'rows' => $rows,
+                ];
             });
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages([
