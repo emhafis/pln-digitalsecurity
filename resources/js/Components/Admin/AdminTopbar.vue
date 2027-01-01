@@ -14,6 +14,11 @@ const emit = defineEmits(['toggle-sidebar']);
 
 const page = usePage();
 const user = computed(() => page.props.auth.user);
+const userSubtitle = computed(() => {
+    if (user.value?.unit?.name) return user.value.unit.name;
+    if (user.value?.role === 'superadmin') return 'Superadmin';
+    return 'Administrator';
+});
 
 const menuOpen = ref(false);
 
@@ -50,9 +55,9 @@ function logout() {
                     <span class="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-semibold text-blue-700">
                         {{ user?.name?.charAt(0)?.toUpperCase() }}
                     </span>
-                    <span class="hidden text-left sm:block">
-                        <span class="block text-sm font-medium leading-tight text-gray-900">{{ user?.name }}</span>
-                        <span class="block text-[11px] leading-tight text-gray-500">Administrator</span>
+                    <span class="hidden text-left sm:block sm:max-w-[180px]">
+                        <span class="block truncate text-sm font-medium leading-tight text-gray-900">{{ user?.name }}</span>
+                        <span class="block truncate text-[11px] leading-tight text-gray-500">{{ userSubtitle }}</span>
                     </span>
                     <ChevronDownIcon class="hidden h-4 w-4 text-gray-400 sm:block" />
                 </button>

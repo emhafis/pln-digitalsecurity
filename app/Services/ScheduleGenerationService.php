@@ -71,7 +71,7 @@ class ScheduleGenerationService
             return $this->emptyPreview($period, $mode, $daysCount, $memberSummaries, $errors);
         }
 
-        $candidates = $this->buildCandidates($members, $start, $end);
+        $candidates = $this->buildCandidates($period, $members, $start, $end);
 
         if ($candidates === []) {
             return $this->emptyPreview(
@@ -430,7 +430,7 @@ class ScheduleGenerationService
      * @param  Collection<int, SchedulePeriodMember>  $members
      * @return array<int, array<string, mixed>>
      */
-    private function buildCandidates(Collection $members, Carbon $start, Carbon $end): array
+    private function buildCandidates(SchedulePeriod $period, Collection $members, Carbon $start, Carbon $end): array
     {
         $candidates = [];
 

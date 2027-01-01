@@ -249,6 +249,13 @@ class SchedulePeriodController extends Controller
         }
 
         $selectedUnitId = $this->resolveSelectedUnitId($request, $scope);
+        $selectedStartDate = $this->queryDate($request, 'start_date') ?? $request->query('start_date', '');
+        $rangeStart = $this->queryDate($request, 'start_date');
+        if ($rangeStart === null) {
+            $today = AttendanceClock::todayWib();
+            $rangeStart = $today !== '' ? Carbon::parse($today)->startOfMonth()->toDateString() : now()->startOfMonth()->toDateString();
+        }
+        $rangeEnd = Carbon::parse($rangeStart)->endOfMonth()->toDateString();
 
         $units = $this->units($scope);
         $teams = [];
@@ -257,7 +264,7 @@ class SchedulePeriodController extends Controller
         if ($selectedUnitId !== null) {
             $patterns = $this->patterns([$selectedUnitId]);
             $teams = array_values(array_filter(
-                $this->teamOptions($scope),
+                $this->teamOptions($scope, $rangeStart, $rangeEnd),
                 fn ($team) => (int) $team['unit_id'] === $selectedUnitId
                     && (bool) $team['is_active'] === true
             ));
@@ -270,7 +277,7 @@ class SchedulePeriodController extends Controller
             'today' => AttendanceClock::todayWib(),
             'filters' => [
                 'unit_id' => $selectedUnitId ?? '',
-                'start_date' => $this->queryDate($request, 'start_date') ?? $request->query('start_date', ''),
+                'start_date' => $selectedStartDate,
             ],
         ]);
     }
@@ -360,20 +367,6 @@ class SchedulePeriodController extends Controller
                     "teams.{$index}.security_team_id" => 'Regu nonaktif tidak dapat digunakan untuk periode jadwal baru.',
                 ]);
             }
-
-            SecurityTeam::query()->whereKey($teamId)->lockForUpdate()->first();
-
-            $this->assertNoPeriodForTeamMonth(
-                (int) $team->id,
-                $validated['start_date'],
-                $validated['end_date']
-            );
-
-            $this->assertNoOverlap(
-                (int) $team->id,
-                $validated['start_date'],
-                $validated['end_date']
-            );
 
             $rows = array_key_exists('members', $teamData) && is_array($teamData['members'])
                 ? $teamData['members']
@@ -1175,7 +1168,9 @@ class SchedulePeriodController extends Controller
         $failedFiles = $this->cleanupPhotoPaths($photoPaths, $id, $request->user()?->id);
 
         $message = 'Periode jadwal berhasil dihapus beserta data terkait.';
-        $redirect = redirect()->route('admin.schedule-period.index')->with('success', $message);
+        $redirect = $request->boolean('redirect_back')
+            ? redirect()->back()->with('success', $message)
+            : redirect()->route('admin.schedule-period.index')->with('success', $message);
 
         if ($failedFiles > 0) {
             $redirect->with('error', 'Data periode berhasil dihapus, tetapi '.$failedFiles.' file dokumentasi gagal dibersihkan. Silakan periksa log aplikasi.');
@@ -2355,13 +2350,28 @@ class SchedulePeriodController extends Controller
      * @param  array<int, int>|null  $scope
      * @return array<int, array<string, mixed>>
      */
-    private function teamOptions(?array $scope): array
+    private function teamOptions(?array $scope, ?string $rangeStart = null, ?string $rangeEnd = null): array
     {
         return SecurityTeam::query()
             ->when($scope !== null, fn ($query) => $query->whereIn('unit_id', $scope))
             ->with([
                 'members.security:id,user_id,full_name,registration_number',
+                'schedulePeriods' => function ($query) use ($rangeStart, $rangeEnd) {
+                    if ($rangeStart !== null && $rangeEnd !== null) {
+                        $query->overlapping($rangeStart, $rangeEnd)
+                            ->select(['id', 'security_team_id', 'name', 'status', 'start_date', 'end_date']);
+                    } else {
+                        $query->whereRaw('1 = 0');
+                    }
+                },
             ])
+            ->withExists(['schedulePeriods as has_schedule_in_range' => function ($query) use ($rangeStart, $rangeEnd) {
+                if ($rangeStart !== null && $rangeEnd !== null) {
+                    $query->overlapping($rangeStart, $rangeEnd);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            }])
             ->orderBy('name')
             ->get(['id', 'unit_id', 'name', 'code', 'is_active'])
             ->map(fn (SecurityTeam $team) => [
@@ -2369,6 +2379,15 @@ class SchedulePeriodController extends Controller
                 'label' => $team->code.' - '.$team->name.($team->is_active ? '' : ' (Nonaktif)'),
                 'unit_id' => $team->unit_id,
                 'is_active' => $team->is_active,
+                'has_schedule_in_range' => (bool) $team->has_schedule_in_range,
+                'conflicting_periods' => $team->schedulePeriods->map(fn ($period) => [
+                    'id' => $period->id,
+                    'name' => $period->name,
+                    'status' => $period->status,
+                    'can_delete' => $period->status !== SchedulePeriod::STATUS_COMPLETED,
+                    'start_date_label' => $period->start_date?->format('d M Y'),
+                    'end_date_label' => $period->end_date?->format('d M Y'),
+                ])->values(),
                 'memberships' => $team->members
                     ->sortBy(fn ($member) => $member->security?->full_name ?? '')
                     ->values()
@@ -2405,6 +2424,7 @@ class SchedulePeriodController extends Controller
                 'cycle_length' => (int) $pattern->cycle_length,
                 'details' => $pattern->details->map(fn ($detail) => [
                     'day_order' => (int) $detail->day_order,
+                    'code' => $detail->code,
                     'shift_id' => (int) $detail->shift_id,
                     'shift_name' => $detail->shift?->name,
                     'shift_code' => $detail->shift?->code,

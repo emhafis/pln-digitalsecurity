@@ -1,6 +1,7 @@
-﻿<script setup>
+<script setup>
 import { computed, ref, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
+import axios from 'axios';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import PageHeader from '@/Components/Admin/PageHeader.vue';
 import Card from '@/Components/Admin/Card.vue';
@@ -11,6 +12,7 @@ import InputError from '@/Components/Admin/InputError.vue';
 import TextInput from '@/Components/Admin/TextInput.vue';
 import SearchSelect from '@/Components/Admin/SearchSelect.vue';
 import Select from '@/Components/Admin/Select.vue';
+import DeleteSchedulePeriodModal from './Partials/DeleteSchedulePeriodModal.vue';
 import RotationCyclePreview from './Partials/RotationCyclePreview.vue';
 
 const props = defineProps({
@@ -101,6 +103,67 @@ const selectedTeams = computed(() =>
 );
 
 const selectedCount = computed(() => selectedTeamIds.value.length);
+const resetModalOpen = ref(false);
+const resetLoading = ref(false);
+const resetSummary = ref(null);
+const resetError = ref('');
+const resetTarget = ref(null);
+const resetForm = useForm({ password: '', redirect_back: true });
+
+function isTeamBlocked(team) {
+  return !!team?.has_schedule_in_range;
+}
+
+function blockedTeamLabel(team) {
+  return isTeamBlocked(team) ? 'Sudah memiliki jadwal' : '';
+}
+
+async function openResetModal(period) {
+  if (!period?.id || !period.can_delete) return;
+  resetTarget.value = period;
+  resetModalOpen.value = true;
+  resetLoading.value = true;
+  resetSummary.value = null;
+  resetError.value = '';
+  resetForm.reset();
+  resetForm.redirect_back = true;
+  resetForm.clearErrors();
+
+  try {
+    const response = await axios.get(`/admin/schedule-period/${period.id}/delete-summary`);
+    resetSummary.value = response.data;
+    if (response.data?.is_locked) {
+      resetError.value = response.data.locked_reason || 'Periode tidak dapat dihapus karena sudah selesai atau dikunci.';
+    }
+  } catch (error) {
+    resetError.value = error?.response?.data?.message || 'Gagal memuat rincian data yang akan dihapus.';
+  } finally {
+    resetLoading.value = false;
+  }
+}
+
+function closeResetModal() {
+  if (resetForm.processing) return;
+  resetModalOpen.value = false;
+  resetTarget.value = null;
+  resetSummary.value = null;
+  resetError.value = '';
+  resetForm.reset();
+  resetForm.clearErrors();
+}
+
+function submitReset() {
+  if (resetForm.processing || !resetTarget.value?.id) return;
+  resetError.value = '';
+  resetForm.clearErrors();
+  resetForm.delete(`/admin/schedule-period/${resetTarget.value.id}`, {
+    preserveScroll: true,
+    onSuccess: () => {
+      closeResetModal();
+      reloadDependent();
+    },
+  });
+}
 
 function teamOptions() {
   return (props.teams || []).map((team) => ({
@@ -151,18 +214,14 @@ function rotationDayOptions(patternId) {
   }
 
   const details = Array.isArray(pattern.details) ? pattern.details : [];
-  const start = parseDate(form.start_date);
   const options = [];
 
   for (let day = 1; day <= cycle; day++) {
     const detail = details.find((item) => Number(item.day_order) === day);
-    const date = start ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + (day - 1)) : null;
-    const dateLabel = formatShortDate(date);
-    const shiftName = detail?.shift_name || '-';
-    const postName = detail?.post_name ? ` - ${detail.post_name}` : '';
+    const code = detail?.code || detail?.shift_code || detail?.shift_name || '-';
     options.push({
       value: day,
-      label: `Hari ${day} - ${dateLabel} (${shiftName}${postName})`,
+      label: `Hari ${day} - ${code}`,
     });
   }
 
@@ -210,6 +269,7 @@ function teamState(teamId) {
 }
 
 function toggleTeam(team) {
+  if (isTeamBlocked(team)) return;
   const id = Number(team.value);
   if (selectedTeamIds.value.includes(id)) {
     selectedTeamIds.value = selectedTeamIds.value.filter((item) => item !== id);
@@ -222,6 +282,7 @@ function toggleTeam(team) {
 }
 
 function openTeamConfig(team) {
+  if (isTeamBlocked(team)) return;
   const id = Number(team.value);
   ensureTeamState(team);
   configuringTeamId.value = id;
@@ -231,17 +292,71 @@ function closeTeamConfig() {
   configuringTeamId.value = null;
 }
 
+function finishTeamConfig() {
+  const team = configuringTeam.value;
+  if (team && !isTeamBlocked(team)) {
+    const id = Number(team.value);
+    if (!selectedTeamIds.value.includes(id)) {
+      selectedTeamIds.value = [...selectedTeamIds.value, id];
+    }
+    ensureTeamState(team);
+  }
+  closeTeamConfig();
+}
+
 const configuringTeam = computed(() =>
   props.teams.find((team) => Number(team.value) === Number(configuringTeamId.value)) || null
 );
+const dragMemberIndex = ref(null);
+const dragOverIndex = ref(null);
+const recentlyMovedId = ref(null);
+let recentlyMovedTimer = null;
+
+function markRecentlyMoved(securityId) {
+  recentlyMovedId.value = securityId;
+  if (recentlyMovedTimer) clearTimeout(recentlyMovedTimer);
+  recentlyMovedTimer = setTimeout(() => {
+    recentlyMovedId.value = null;
+    recentlyMovedTimer = null;
+  }, 900);
+}
+
+function onMemberDragStart(index) {
+  dragMemberIndex.value = index;
+}
+
+function onMemberDragOver(event, index) {
+  event.preventDefault();
+  dragOverIndex.value = index;
+}
+
+function onMemberDrop(teamId, targetIndex) {
+  const from = dragMemberIndex.value;
+  dragMemberIndex.value = null;
+  dragOverIndex.value = null;
+  if (from === null || from === targetIndex) return;
+  const state = teamState(teamId);
+  if (!state) return;
+  const items = [...state.members];
+  const [moved] = items.splice(from, 1);
+  items.splice(targetIndex, 0, moved);
+  state.members = items.map((member, i) => ({ ...member, sort_order: i }));
+  if (moved?.security_id != null) markRecentlyMoved(moved.security_id);
+}
+
+function onMemberDragEnd() {
+  dragMemberIndex.value = null;
+  dragOverIndex.value = null;
+}
 
 function isTeamSelected(teamId) {
   return selectedTeamIds.value.includes(Number(teamId));
 }
 
 function selectAllTeams() {
-  selectedTeamIds.value = props.teams.map((team) => Number(team.value));
-  props.teams.forEach((team) => ensureTeamState(team));
+  const available = props.teams.filter((team) => !isTeamBlocked(team));
+  selectedTeamIds.value = available.map((team) => Number(team.value));
+  available.forEach((team) => ensureTeamState(team));
 }
 
 function clearAllTeams() {
@@ -283,6 +398,7 @@ function moveMember(teamId, index, direction) {
   const [moved] = items.splice(index, 1);
   items.splice(target, 0, moved);
   state.members = items.map((member, i) => ({ ...member, sort_order: i }));
+  if (moved?.security_id != null) markRecentlyMoved(moved.security_id);
 }
 
 function submit() {
@@ -317,7 +433,7 @@ function reloadDependent() {
 
   selectedTeamIds.value = [];
   form.teams = [];
-  expandedTeams.value = [];
+
 
   if (!unitId) {
     return;
@@ -332,7 +448,7 @@ function reloadDependent() {
 watch(() => form.unit_id, () => {
   selectedTeamIds.value = [];
   form.teams = [];
-  expandedTeams.value = [];
+
   configuringTeamId.value = null;
   reloadDependent();
 });
@@ -436,21 +552,46 @@ watch(selectedTeams, (teams) => {
               <div class="space-y-2">
                 <div v-for="team in props.teams" :key="team.value"
                   class="flex items-center gap-3 rounded-md border px-3 py-2 transition"
-                  :class="isTeamSelected(team.value) ? 'border-blue-200 bg-blue-50/40' : 'border-gray-200 hover:bg-gray-50'">
-                  <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-blue-600"
-                    :checked="isTeamSelected(team.value)" @change="toggleTeam(team)" />
-                  <button type="button" class="min-w-0 flex-1 text-left" @click="openTeamConfig(team)">
-                    <span class="block truncate text-sm font-medium text-gray-800">{{ team.label }}</span>
+                  :class="[
+                    isTeamSelected(team.value) ? 'border-blue-200 bg-blue-50/40' : 'border-gray-200 hover:bg-gray-50',
+                    isTeamBlocked(team) ? 'bg-amber-50/40 border-amber-200 opacity-90' : '',
+                  ]">
+                  <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-blue-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    :checked="isTeamSelected(team.value)" :disabled="isTeamBlocked(team)" @change="toggleTeam(team)" />
+                  <button type="button" class="min-w-0 flex-1 text-left disabled:cursor-not-allowed" :disabled="isTeamBlocked(team)" @click="openTeamConfig(team)">
+                    <div class="flex items-center gap-2">
+                      <span class="block truncate text-sm font-medium text-gray-800">{{ team.label }}</span>
+                      <span v-if="isTeamBlocked(team)" class="inline-flex shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Sudah memiliki jadwal
+                      </span>
+                    </div>
                     <span class="mt-0.5 block text-[11px] text-slate-500">
-                      {{ (teamState(team.value)?.members || []).length }} anggota
+                      {{ (teamState(team.value)?.members || []).length || (team.memberships || []).length }} anggota
                       <span v-if="isTeamSelected(team.value)" class="ml-1 text-blue-600">- Akan diinput</span>
                     </span>
+                    <p v-if="isTeamBlocked(team)" class="mt-1 text-[11px] text-amber-700">
+                      Kosongkan/reset jadwal regu ini dulu jika ingin mengisi ulang.
+                    </p>
                   </button>
-                  <button type="button"
-                    class="inline-flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                    @click="openTeamConfig(team)">
-                    Atur Anggota
-                  </button>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <button v-if="!isTeamBlocked(team)" type="button"
+                      class="inline-flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                      @click="openTeamConfig(team)">
+                      Atur Anggota
+                    </button>
+                    <template v-else>
+                      <button
+                        v-for="period in (team.conflicting_periods || [])"
+                        :key="period.id"
+                        type="button"
+                        class="inline-flex items-center rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        :disabled="!period.can_delete || resetForm.processing"
+                        @click="openResetModal(period)"
+                      >
+                        {{ period.can_delete ? 'Kosongkan Jadwal' : 'Terkunci' }}
+                      </button>
+                    </template>
+                  </div>
                 </div>
               </div>
             </div>
@@ -515,14 +656,31 @@ watch(selectedTeams, (teams) => {
               <InputError
                 :messages="form.errors?.[`teams.${selectedTeams.findIndex(t => Number(t.value) === Number(configuringTeam.value))}.security_team_id`]" />
 
-              <div class="space-y-3">
+              <TransitionGroup name="member-list" tag="div" class="space-y-3">
                 <div v-for="(member, memberIndex) in (teamState(configuringTeam.value)?.members || [])"
-                  :key="member.security_id + '-' + memberIndex"
-                  class="rounded-md border border-slate-200/80 bg-white p-3">
+                  :key="member.security_id"
+                  class="rounded-md border bg-white p-3 transition-all duration-200"
+                  :class="[
+                    dragMemberIndex === memberIndex ? 'scale-[0.99] border-blue-300 bg-blue-50/40 opacity-60 shadow-sm' : 'border-slate-200/80',
+                    dragOverIndex === memberIndex && dragMemberIndex !== memberIndex ? 'ring-2 ring-blue-300 ring-offset-1' : '',
+                    recentlyMovedId === member.security_id ? 'border-emerald-300 bg-emerald-50/70 ring-2 ring-emerald-200' : '',
+                  ]"
+                  draggable="true"
+                  @dragstart="onMemberDragStart(memberIndex)"
+                  @dragover="(event) => onMemberDragOver(event, memberIndex)"
+                  @drop="onMemberDrop(configuringTeam.value, memberIndex)"
+                  @dragend="onMemberDragEnd">
                   <div
                     class="grid gap-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_auto] sm:items-end">
                     <div class="sm:col-span-1">
-                      <InputLabel :value="`Anggota #${memberIndex + 1}`" />
+                      <div class="mb-1 flex items-center gap-2">
+                        <span class="cursor-grab text-slate-400 active:cursor-grabbing" title="Geser untuk ubah urutan">
+                          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
+                            <path fill-rule="evenodd" d="M2 4.75A.75.75 0 0 1 2.75 4h14.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 4.75Zm0 5A.75.75 0 0 1 2.75 9h14.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 9.75Zm0 5a.75.75 0 0 1 .75-.75h14.5a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1-.75-.75Z" clip-rule="evenodd" />
+                          </svg>
+                        </span>
+                        <InputLabel :value="`${memberIndex + 1}`" class="!mb-0" />
+                      </div>
                       <TextInput :model-value="member.full_name" disabled />
                     </div>
 
@@ -575,19 +733,40 @@ watch(selectedTeams, (teams) => {
                   </div>
                 </div>
 
-                <div v-if="(teamState(configuringTeam.value)?.members || []).length === 0"
-                  class="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-500">
-                  Tidak ada anggota aktif pada tanggal mulai periode.
-                </div>
+              </TransitionGroup>
+
+              <div v-if="(teamState(configuringTeam.value)?.members || []).length === 0"
+                class="mt-3 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-500">
+                Tidak ada anggota aktif pada tanggal mulai periode.
               </div>
             </div>
 
             <div class="flex items-center justify-end gap-2 border-t border-slate-100 px-5 py-3">
-              <Button type="button" @click="closeTeamConfig">Selesai</Button>
+              <Button type="button" @click="finishTeamConfig">Selesai</Button>
             </div>
           </div>
         </div>
       </Teleport>
     </div>
+
+    <DeleteSchedulePeriodModal
+      :open="resetModalOpen"
+      :loading="resetLoading"
+      :processing="resetForm.processing"
+      :summary="resetSummary"
+      :password="resetForm.password"
+      :error="resetError"
+      :password-error="resetForm.errors.password"
+      :period-error="resetForm.errors.period"
+      @close="closeResetModal"
+      @confirm="submitReset"
+      @update:password="resetForm.password = $event"
+    />
   </AdminLayout>
 </template>
+
+<style scoped>
+.member-list-move {
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+</style>

@@ -291,6 +291,23 @@ class SchedulePreviewService
                 ->get()
                 ->keyBy(fn (Schedule $schedule) => $schedule->security_id.'|'.$schedule->date->toDateString());
 
+            $shiftIds = collect($preview['rows'])->pluck('shift_id')->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
+            $shiftsByUnit = Shift::query()
+                ->whereIn('id', $shiftIds)
+                ->where('is_active', true)
+                ->get()
+                ->groupBy('unit_id')
+                ->map(fn ($items) => $items->keyBy('id'));
+
+            $postIds = collect($preview['rows'])->pluck('security_post_id')->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
+            $postsByUnit = $postIds === []
+                ? collect()
+                : SecurityPost::query()
+                    ->whereIn('id', $postIds)
+                    ->get()
+                    ->groupBy('unit_id')
+                    ->map(fn ($items) => $items->keyBy('id'));
+
             $seen = [];
             $created = 0;
             $updated = 0;
@@ -321,10 +338,7 @@ class SchedulePreviewService
 
                 $seen[$duplicateKey] = true;
 
-                $shift = Shift::query()
-                    ->where('unit_id', $period->unit_id)
-                    ->where('is_active', true)
-                    ->find((int) $row['shift_id']);
+                $shift = $shiftsByUnit->get((int) $period->unit_id)?->get((int) $row['shift_id']);
 
                 if ($shift === null) {
                     throw ValidationException::withMessages([
@@ -335,12 +349,9 @@ class SchedulePreviewService
                 $postId = $shift->isDayOff() ? null : $row['security_post_id'];
 
                 if ($postId !== null) {
-                    $postExists = SecurityPost::query()
-                        ->where('unit_id', $period->unit_id)
-                        ->whereKey((int) $postId)
-                        ->exists();
+                    $post = $postsByUnit->get((int) $period->unit_id)?->get((int) $postId);
 
-                    if (! $postExists) {
+                    if ($post === null) {
                         throw ValidationException::withMessages([
                             'preview' => sprintf('%s: pos jaga pada %s tidak valid.', $name, $dateLabel),
                         ]);
